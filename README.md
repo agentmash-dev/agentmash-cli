@@ -10,7 +10,7 @@ Your team's coding agents warn each other before they edit the same file.
 When two developers run Claude Code, Codex or Cursor in the same repository, their agents can't
 see each other. One rewrites a function while the other is halfway through changing it, and you
 find out at merge time. agentmash gives every agent a hook. After an edit, the hook tells your
-team's room which file changed and why. Before an edit, it asks the room whether a teammate's
+team's room which file changed and how much. Before an edit, it asks the room whether a teammate's
 agent is in that file, and if one is, the agent gets a short note in its context and adapts.
 Nothing is locked. The agent and the developer decide what to do.
 
@@ -52,12 +52,15 @@ developer's own login: agentmash never holds a vendor token.
 
 ## What leaves your machine
 
-By default the hooks send your room the first 500 characters of each prompt you type, with
-known secret patterns masked, so teammates' agents know what you're working on.
-`AGENTMASH_HINTS=0` keeps your prompts on your machine. The hooks also send repo-relative file
-paths, branch names, commit subjects, line counts and the names of functions and exports a
-change touches. The text of your code goes only when your room turns diffs on, and
-`AGENTMASH_DIFFS=0` keeps yours home whatever the room says. There is no telemetry.
+By default the hooks send your room repo-relative file paths, branch names, commit subjects, line
+counts and the names of functions and exports a change touches. The words of your prompts stay on
+your machine. `AGENTMASH_HINTS=0` keeps your commit subjects home too. The text of your code goes
+only when your room turns diffs on or you share a file, and `AGENTMASH_DIFFS=0` keeps your diffs
+home whatever the room says.
+
+There is one count, on by default: when `npx agentmash wrapped` makes your story, it sends a random
+id, the version and how many agents it counted. `AGENTMASH_TELEMETRY=0` turns it off. There is no
+other telemetry.
 
 Every request the client makes, with the file and line that sends it, is in [WIRE.md](WIRE.md).
 This repository is the code that runs on your machine, so you can check it.
@@ -68,7 +71,7 @@ This repository is the code that runs on your machine, so you can check it.
 | --- | --- |
 | [`cli/`](cli/) | The `agentmash` command, published on npm as [`agentmash`](https://www.npmjs.com/package/agentmash). [Every command](cli/README.md) |
 | [`hooks/`](hooks/) | The scripts each agent runs before and after an edit, and the adapters for 17 agents' hook formats |
-| [`mcp/`](mcp/) | The MCP server: `who_is_working_on_what`, `has_anyone_touched`, `claim_work` and 7 more tools |
+| [`mcp/`](mcp/) | The MCP server: `who_is_working_on_what`, `has_anyone_touched`, `claim_work` and 25 more tools |
 | [`clients/`](clients/) | The git post-commit reporter and the Cursor and Amp adapters |
 | [`digest/`](digest/) | A summary of a room's week for the terminal, Slack or Telegram |
 | [`crew/`](crew/) | A vendored copy of [agentmash-crew](https://github.com/agentmash-dev/agentmash-crew): 22 Claude Code subagents |
