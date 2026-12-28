@@ -1,0 +1,13 @@
+{"timestamp":"2026-05-02T09:00:00.000Z","type":"session_meta","payload":{"id":"cx-flow","timestamp":"2026-05-02T09:00:00.000Z","cwd":"/Users/me/flow","originator":"codex_cli_rs","cli_version":"0.169.0"}}
+{"timestamp":"2026-05-02T09:00:01.000Z","type":"turn_context","payload":{"cwd":"/Users/me/flow","model":"gpt-5.5"}}
+{"timestamp":"2026-05-02T09:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /Users/me/flow\n\n<INSTRUCTIONS>\nzebra zebra zebra zebra zebra zebra\n</INSTRUCTIONS>"}]}}
+{"timestamp":"2026-05-02T09:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/Users/me/flow</cwd>\n  <note>zebra zebra zebra zebra zebra zebra</note>\n</environment_context>"}]}}
+{"timestamp":"2026-05-02T09:00:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Пожалуйста, исправь тесты"}]}}
+{"timestamp":"2026-05-02T09:00:03.000Z","type":"event_msg","payload":{"type":"user_message","message":"Пожалуйста, исправь тесты","images":[]}}
+{"timestamp":"2026-05-02T09:00:05.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":1010}}}}
+{"timestamp":"2026-05-02T09:00:10.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ship it."}]}}
+{"timestamp":"2026-05-02T09:00:10.000Z","type":"event_msg","payload":{"type":"user_message","message":"ship it.","images":[]}}
+{"timestamp":"2026-05-02T09:00:12.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":2000,"cached_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":2010}}}}
+{"timestamp":"2026-05-02T09:00:20.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"и это тоже"}]}}
+{"timestamp":"2026-05-02T09:00:20.000Z","type":"event_msg","payload":{"type":"user_message","message":"и это тоже","images":[]}}
+{"timestamp":"2026-05-02T09:00:22.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":3000,"cached_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":3010}}}}

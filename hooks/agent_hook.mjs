@@ -71,7 +71,11 @@
 //     "agent_id": "…", "agent_type": "…",  optional: a subagent's, as Claude
 //                                        Code's (only a crew agent's type is sent)
 //     "end_reason": "exit",              optional, session_end, ≤50
-//     "stop_hook_active": false          optional, stop
+//     "stop_hook_active": false,         optional, stop
+//     "transcript_path": "/abs/…"        optional, stop and session_end: the
+//                                        agent's own transcript, for this
+//                                        machine's usage ledger (usage_ledger.mjs),
+//                                        which reads only the token counts in it
 //   }
 //
 // Identity is never read from stdin: it is the git email, or the GitHub login
@@ -98,6 +102,8 @@
 //
 //   parse(event, input, { client, lib })  the agent's own JSON as normalized
 //                                         input (left out: Claude Code's shape)
+//                                         and `unheard: true` where nobody reads
+//                                         what this agent's hooks say
 //   answer(event, result)                 { stdout, stderr?, exitCode? }
 //   neutral(event)                        { stdout }: what is said when anything
 //                                         fails, which lets the agent go on
@@ -342,6 +348,7 @@ function normalized(value, { fromParse = false } = {}) {
     if (v) n[key] = v;
   }
   if (typeof value.stop_hook_active === 'boolean') n.stop_hook_active = value.stop_hook_active;
+  if (typeof value.transcript_path === 'string' && path.isAbsolute(value.transcript_path)) n.transcript_path = value.transcript_path;
   const call = value.call;
   if (fromParse && call && typeof call === 'object' && typeof call.tool_name === 'string') {
     n.call = { tool_name: call.tool_name, tool_input: call.tool_input };
@@ -396,6 +403,7 @@ function claudeInput(event, n, call = null) {
   if (event === 'session_start') input.source = n.source ?? 'startup';
   if (event === 'session_end') input.reason = n.end_reason ?? 'other';
   if (event === 'stop') input.stop_hook_active = n.stop_hook_active === true;
+  if ((event === 'stop' || event === 'session_end') && n.transcript_path) input.transcript_path = n.transcript_path;
   return input;
 }
 
@@ -496,7 +504,10 @@ async function main() {
   if (asNormalized) n = normalized(parsed);
   else {
     const parse = typeof dialect.parse === 'function' ? dialect.parse : (await loadDialect('claude'))?.parse;
-    n = typeof parse === 'function' ? normalized(parse(EVENT, parsed, { client: CLIENT, lib }), { fromParse: true }) : null;
+    const own = typeof parse === 'function' ? parse(EVENT, parsed, { client: CLIENT, lib }) : null;
+    // nobody reads what this agent's hooks say: the scripts, which get this process's environment, ask for nothing to say
+    if (own?.unheard === true) process.env.AGENTMASH_SHARED_CONTEXT = '0';
+    n = normalized(own, { fromParse: true });
   }
   if (!n) return neutral();
 

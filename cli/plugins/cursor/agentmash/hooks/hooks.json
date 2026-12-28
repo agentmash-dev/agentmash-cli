@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      { "command": "node ./scripts/agentmash.mjs cursor_hook.mjs --global --neutral cursor-permission", "matcher": "Write", "timeout": 5 }
+    ],
+    "afterFileEdit": [
+      { "command": "node ./scripts/agentmash.mjs cursor_hook.mjs --global --detach", "timeout": 5 }
+    ],
+    "beforeSubmitPrompt": [
+      { "command": "node ./scripts/agentmash.mjs cursor_hook.mjs --global --detach", "timeout": 5 }
+    ],
+    "sessionEnd": [
+      { "command": "node ./scripts/agentmash.mjs cursor_hook.mjs --global --detach", "timeout": 5 }
+    ]
+  }
+}

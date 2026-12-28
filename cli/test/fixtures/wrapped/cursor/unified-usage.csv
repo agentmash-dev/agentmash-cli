@@ -1,0 +1,5 @@
+Billing Item ID,Event Time,Product,Charge Category,Usage Type,Principal Type,Principal ID,Usage,Pricing Currency,Pricing Contracted,Model,User Email
+00000000-0000-0000-0000-000000000001,2026-03-02T10:00:00.000Z,grok-bot,usage,included,user,user_test,"{""cache-write-text-tokens"":""200"",""cached-prompt-text-tokens"":""30000"",""completion-text-tokens"":""500"",""prompt-text-tokens"":""1000""}",USD,0.0000000000,grok-bot-default,someone@example.com
+00000000-0000-0000-0000-000000000002,2026-03-02T10:10:00.000Z,grok-bot,usage,included,user,user_test,"{""cache-write-text-tokens"":""0"",""cached-prompt-text-tokens"":""1200"",""completion-text-tokens"":""40"",""prompt-text-tokens"":""3""}",USD,0.0000000000,grok-bot-cua,someone@example.com
+00000000-0000-0000-0000-000000000003,2026-03-02T10:20:00.000Z,grok-bot,usage,included,user,user_test,"{}",USD,0.0000000000,grok-bot-automation,someone@example.com
+00000000-0000-0000-0000-000000000004,2025-12-31T10:20:00.000Z,grok-bot,usage,included,user,user_test,"{""prompt-text-tokens"":""9""}",USD,0.0000000000,grok-bot-default,someone@example.com

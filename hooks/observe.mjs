@@ -5,7 +5,9 @@
 // This file is everything the three scripts share and nothing that runs by
 // itself: where things live, the config, what a hook spools, how a batch is
 // cut and rendered, the observer's prompt and schema, the checks a reply
-// must pass, the local log and the words a session is told.
+// must pass, the local log and the words a session is told. And what a worker
+// of any kind needs, whatever it asks a model for: the lock that keeps it to
+// one a machine, and one run of a command (takeLock, startRun, readRun).
 //
 //   observe_spool.mjs    a hook: one event in, one spool file out, no network
 //   observe_worker.mjs   one per machine: batches, the observer, the log
@@ -25,7 +27,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { envSwitch, getGitBranch, redactSecrets, repoSlug, sanitizeTeammateText } from './lib.mjs';
 // See the note in post_tool_use.mjs: guarded access for post-v0 helpers.
 import * as lib from './lib.mjs';
@@ -210,6 +212,15 @@ export function headTail(text, max) {
 // What a tool's answer holds of a file's own text: never spooled, the repository has it.
 const BODY_KEYS = new Set(['content', 'originalFile', 'file', 'structuredPatch', 'oldString', 'newString']);
 
+/**
+ * agentmash's own tools that carry what one person shared with some others, or was asked and may have said no to. Where a
+ * room shares findings, what the observer makes of an event can reach everybody in it, so only that they were used is kept.
+ * And the commands that print the same.
+ */
+const FOR_SOME = /(?:^|agentmash.*(?:__|\W))(?:share_context|shared_context|review_decisions|decisions|why)$/i;
+const FOR_SOME_COMMAND = /\bagentmash(?:\.mjs)?(?:@[\w.-]+)?["']?\s+(?:context|meetings)\b/;
+const isForSome = (tool, input) => FOR_SOME.test(tool) || (COMMAND_TOOLS.has(tool) && FOR_SOME_COMMAND.test(String(input?.command ?? '')));
+
 function toolInput(input) {
   const out = {};
   if (!input || typeof input !== 'object') return out;
@@ -261,6 +272,7 @@ export function spoolEvent(kind, input, { client = 'claude-code', now = Date.now
   if (kind === 'prompt') return { ...base, text: headTail(mask(input?.prompt ?? ''), LIMITS.promptChars) };
   if (kind === 'stop') return { ...base, last: mask(input?.last_assistant_message ?? '').slice(-LIMITS.lastChars) };
   const tool = String(input?.tool_name || 'unknown');
+  if (isForSome(tool, input?.tool_input)) return { ...base, tool, input: {}, outcome: '', ok: kind !== 'fail', files: [], for_some: true };
   return {
     ...base,
     tool,
@@ -273,13 +285,37 @@ export function spoolEvent(kind, input, { client = 'claude-code', now = Date.now
 
 const sessionFolder = (session) => String(session).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'unknown';
 
-/** Writes one event as its own file, so a hook and the worker never share a file. Returns its path. */
+/** Ends the name of an empty file beside a session's events: its turn used a tool with what is for some people (isForSome). */
+const FOR_SOME_MARK = '-for-some';
+
+/**
+ * Writes one event as its own file, so a hook and the worker never share a file. Returns its path.
+ *
+ * What a tool with what is for some people said, the agent says again as its turn ends: review_decisions asks it to show
+ * every line. So the closing message of such a turn is not written down, only that it ended. A file beside the events
+ * says so until the session's next prompt, and not the worker: a long turn is observed in parts, and by its end the
+ * worker that saw the tool may be gone. The sweep takes it with the events of its day.
+ */
 export function writeSpool(event) {
   const dir = path.join(observePaths().spool, sessionFolder(event.session));
+  if (event.for_some) writeFileAtomic(path.join(dir, `${String(event.ts).padStart(15, '0')}${FOR_SOME_MARK}`), '');
+  if (event.kind === 'prompt' || event.kind === 'stop') {
+    const marks = marksIn(dir);
+    if (event.kind === 'prompt') for (const name of marks) fs.rmSync(path.join(dir, name), { force: true });
+    else if (marks.length > 0) event = { ...event, last: '' };
+  }
   const name = `${String(event.ts).padStart(15, '0')}-${process.pid}-${crypto.randomBytes(3).toString('hex')}.json`;
   const file = path.join(dir, name);
   writeFileAtomic(file, JSON.stringify(event));
   return file;
+}
+
+function marksIn(dir) {
+  try {
+    return fs.readdirSync(dir).filter((name) => name.endsWith(FOR_SOME_MARK));
+  } catch {
+    return []; // the session's first event
+  }
 }
 
 /**
@@ -657,7 +693,7 @@ export function renderBatch(events, { top = null, repo = null, branch = null } =
   let n = 0;
   for (const event of events) {
     if (event.kind === 'prompt') lines.push(`the person asked: ${here(event.text)}`);
-    else if (event.kind === 'stop') lines.push(`the agent's closing message: ${here(event.last)}`);
+    else if (event.kind === 'stop') lines.push(...(event.last ? [`the agent's closing message: ${here(event.last)}`] : []));
     else if (shown.has(event)) {
       const input = Object.entries(event.input ?? {})
         .map(([key, value]) => `   ${key}: ${/path$/.test(key) ? relative(String(value), top) : shown1(key, value)}`)
@@ -1651,10 +1687,20 @@ export function writeTeam(key, cache) {
  * finding, so there is nothing to take back, and a forget that went ahead of
  * its finding would be used up (observe_sync.mjs, takenBack).
  *
+ * A finding in the person's own words (`quoted`) is never sent, nor any line
+ * about it: its facts are their prompt's words.
+ *
  * None for a room that has not answered yet. `sync` and `lines` are read
  * when they are not given.
  */
 export function pendingLines(key, sync = readSyncState(key), lines = readLog(key)) {
+  // A finding in the person's own words (`quoted`, which checkObservations
+  // keeps only when each fact is word for word in what they wrote) is a piece
+  // of their prompt. No prompt's words leave this machine (Damir's decision
+  // of 2026-12-05), so such a finding stays here as one found before the room
+  // shared does, and so does every line about it (`home`). It is still told
+  // to this machine's own sessions.
+  const inTheirWords = (obs) => obs.quoted === true;
   if (!sync || typeof sync.sharing !== 'boolean') return [];
   const sent = Number.isInteger(sync.sent) && sync.sent > 0 ? sync.sent : 0;
   const isForget = (line) => line.op === 'forget' && typeof line.id === 'string' && Number.isFinite(line.ts);
@@ -1671,7 +1717,7 @@ export function pendingLines(key, sync = readSyncState(key), lines = readLog(key
   const shared = new Set();
   for (const line of lines) {
     if (line.op !== 'add' || !line.obs?.id) continue;
-    if (line.obs.ts >= since) shared.add(line.obs.id);
+    if (line.obs.ts >= since && !inTheirWords(line.obs)) shared.add(line.obs.id);
     else home.add(line.obs.id);
   }
   // Whether a refutation says something to the room: of a finding the room has, which is one of this machine's
@@ -1702,7 +1748,7 @@ export function pendingLines(key, sync = readSyncState(key), lines = readLog(key
   const seenGoes = (line) => shared.has(line.id) || (!home.has(line.id) && ofRoom().has(line.id));
   return lines.filter((line) => {
     if (line.n <= sent) return false;
-    if (line.op === 'add') return typeof line.obs?.id === 'string' && line.obs.ts >= since;
+    if (line.op === 'add') return typeof line.obs?.id === 'string' && line.obs.ts >= since && !inTheirWords(line.obs);
     if (line.op === 'forget') return isForget(line);
     if (line.op === 'refute' || line.op === 'told' || line.op === 'use') return typeof line.id === 'string' && Number.isFinite(line.ts) && line.ts >= since && tellsRoom(line);
     // a stale vote is of a teammate's finding and carries its commit: one of this machine's own, or with no commit, is none
@@ -3217,4 +3263,340 @@ export function retryDead(now = Date.now(), { most = LIMITS.retryMost } = {}) {
     fs.rmSync(file, { force: true });
   }
   return batches;
+}
+
+// ── what a worker of any kind takes from here ───────────────────────────────
+//
+// The observe worker is not the only process that runs by itself on a machine
+// and asks a model through the person's own `claude`. What such a process owes
+// is the same whatever it asks: one of it a machine, a command that never
+// outlives it, and a failed run read for what it was. So it is here, as
+// functions that keep nothing between two calls: which folder is locked, what
+// is run and for how long, the caller says, and the caller holds on to its run.
+
+// A lock folder with no pid in it yet is a worker between making it and
+// writing the pid, for this long; after that it is one that died there.
+const TAKING_MS = 5000;
+
+function lockPid(lock) {
+  try {
+    const pid = Number(fs.readFileSync(path.join(lock, 'pid'), 'utf8').trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `pid` is a worker that is still there. Our own pid in a lock we did
+ * not make, or a process this user may not signal, is the number of a worker
+ * long dead, since given to something else (the spool hook reads it the same).
+ */
+function alive(pid) {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How long ago a lock, or a claim on one, was made or changed; for ever ago where there is none. */
+function lockAge(lock) {
+  try {
+    return Date.now() - fs.statSync(lock).mtimeMs;
+  } catch {
+    return Infinity;
+  }
+}
+
+/**
+ * Takes the lock `lock`, a folder this makes with this process's pid in it,
+ * or returns false when a live process has it. It does not wait. Throws where
+ * the folder cannot be made for any other reason. It tells processes apart
+ * and not two callers in one: a process that asks for a lock it holds gets it.
+ *
+ * A dead worker's lock is taken over where it is, by writing this pid in the
+ * dead one's place. Several workers can find the same dead lock at once
+ * (every hook of a turn's parallel tool calls starts one), so whoever does it
+ * first makes a folder in the lock named after the dead pid: one of them can,
+ * and the rest leave. It looks at the pid once more after that, because one
+ * that was slow may be looking at a lock another has taken since. The lock
+ * itself is never moved: moved aside and back, it was for a moment nobody's,
+ * and two of them could each come away with it.
+ */
+export function takeLock(lock) {
+  const pidFile = path.join(lock, 'pid');
+  fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+  for (let tries = 0; tries < 3; tries++) {
+    try {
+      fs.mkdirSync(lock, { mode: 0o700 });
+      fs.writeFileSync(pidFile, String(process.pid), { mode: 0o600 });
+      return true;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+    }
+    const holder = lockPid(lock);
+    if (holder ? alive(holder) : lockAge(lock) < TAKING_MS) return false;
+    const claim = path.join(lock, `over-${holder ?? 'nobody'}`);
+    try {
+      fs.mkdirSync(claim, { mode: 0o700 });
+    } catch {
+      if (lockAge(claim) < TAKING_MS) return false; // another worker is taking it over
+      // one that died as it did, or the whole lock went meanwhile: from the start
+      fs.rmSync(claim, { recursive: true, force: true });
+      continue;
+    }
+    const still = lockPid(lock) === holder;
+    if (still) fs.writeFileSync(pidFile, String(process.pid), { mode: 0o600 });
+    fs.rmSync(claim, { recursive: true, force: true });
+    if (still) return true;
+  }
+  return false;
+}
+
+/** Whether `lock` names this process. */
+export const holdsLock = (lock) => lockPid(lock) === process.pid;
+
+/** Removes `lock` where it is this process's, and leaves anybody else's. Never throws: it is what a worker does on its way out. */
+export function releaseLock(lock) {
+  try {
+    if (holdsLock(lock)) fs.rmSync(lock, { recursive: true, force: true });
+  } catch {
+    // the next worker finds a dead pid in it, and takes it
+  }
+}
+
+/** The pid of the live process, other than this one, that holds `lock`, or null: for who starts a worker, and for who has to stop one. */
+export function lockHolder(lock) {
+  const pid = lockPid(lock);
+  return pid !== null && alive(pid) ? pid : null;
+}
+
+function isInside(dir, parent) {
+  const rel = path.relative(parent, dir);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * A new empty folder for one run, under the system's temp folder. `claude`
+ * reads the settings and the CLAUDE.md of the folder it starts in and of the
+ * folders above it, so it must start where there are none: never inside a
+ * repository, never under the home folder. A temp folder that is (TMPDIR can
+ * point anywhere) is passed over for /tmp; null when neither will do. Its
+ * name is one checkObservations knows for the machine's own setup (SETUP).
+ */
+export function emptyFolder() {
+  let home = null;
+  try {
+    home = fs.realpathSync(os.homedir());
+  } catch {}
+  // a home that is the root of the disk (a container's) has everything under it, and means nothing here
+  if (home && home === path.parse(home).root) home = null;
+  for (const base of [os.tmpdir(), '/tmp']) {
+    try {
+      const real = fs.realpathSync(base);
+      if ((home && isInside(real, home)) || findTop(real)) continue;
+      return fs.mkdtempSync(path.join(real, 'agentmash-observer-'));
+    } catch {
+      // no such folder on this machine, or not ours to write in
+    }
+  }
+  return null;
+}
+
+const RUN_OUTPUT_CHARS = 4 * 1024 * 1024; // of a run's stdout or stderr; a reply is a few hundred
+
+/**
+ * Starts `command`, [program, ...arguments], once, in an empty folder of its
+ * own (emptyFolder) and with `text` on its stdin, and returns { done, stop }.
+ *
+ * `done` resolves, never rejects, with { code, signal, stdout, stderr,
+ * timedOut, limitMs }, or { unstarted: why } when it could not be started. A
+ * run still going after `limitMs` is killed. The text goes on stdin and never
+ * among the arguments, which everybody on the machine can list.
+ *
+ * `stop()` kills the run and whatever it started, and removes its folder,
+ * before it returns: a worker calls it from its `exit` handler, where nothing
+ * can be waited for. On a run that is over it does nothing.
+ *
+ * `env` is added to this process's own environment. AGENTMASH_DISABLE is
+ * always set: a run is a Claude Code session too, and the AgentMash hooks of
+ * the machine would report it to a room, spool it to be observed and start a
+ * worker for it. CLAUDE_PROJECT_DIR is the session's that the hook which
+ * started the worker ran in, and is none of the run's.
+ */
+export function startRun(command, text, { env = {}, limitMs = 60_000 } = {}) {
+  let proc = null;
+  let folder = null;
+  let settled = false;
+
+  // it runs in a process group of its own, which is killed whole
+  const kill = () => {
+    if (!proc?.pid) return;
+    try {
+      process.kill(-proc.pid, 'SIGKILL');
+    } catch {
+      // no group to signal (Windows), or it is gone already
+      try {
+        proc.kill('SIGKILL');
+      } catch {}
+    }
+  };
+  const removeFolder = () => {
+    if (!folder) return;
+    try {
+      fs.rmSync(folder, { recursive: true, force: true });
+    } catch {}
+  };
+
+  const done = new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let timer = null;
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      removeFolder();
+      resolve(result);
+    };
+
+    folder = emptyFolder();
+    if (!folder) return settle({ unstarted: 'there is no temp folder outside a repository and the home folder to run in' });
+    const given = { ...process.env, ...env, AGENTMASH_DISABLE: '1' };
+    delete given.CLAUDE_PROJECT_DIR;
+    try {
+      proc = spawn(command[0], command.slice(1), { cwd: folder, env: given, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
+    } catch (err) {
+      return settle({ unstarted: `${command[0]} could not be started: ${err?.code || err?.message}` });
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+      // killed, its pipes close and `close` follows; something it started that still
+      // holds them open must not hold the worker with it
+      timer = setTimeout(() => {
+        proc.stdout.destroy();
+        proc.stderr.destroy();
+        settle({ code: null, signal: 'SIGKILL', stdout, stderr, timedOut, limitMs });
+      }, 2000);
+    }, limitMs);
+
+    proc.on('error', (err) => {
+      // without a pid it never started; with one, `close` says how it ended
+      if (proc.pid === undefined) settle({ unstarted: `${command[0]} could not be started: ${err?.code || err?.message}` });
+    });
+    proc.on('close', (code, signal) => settle({ code, signal, stdout, stderr, timedOut, limitMs }));
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    proc.stdout.on('data', (chunk) => {
+      if (stdout.length < RUN_OUTPUT_CHARS) stdout += chunk;
+    });
+    proc.stderr.on('data', (chunk) => {
+      if (stderr.length < RUN_OUTPUT_CHARS) stderr += chunk;
+    });
+    // a command that exits without reading its stdin: its exit says what happened
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(text);
+  });
+
+  const stop = () => {
+    if (settled) return;
+    kill();
+    removeFolder();
+  };
+  return { done, stop };
+}
+
+// How a run that failed says the person's usage is spent: Claude Code's own
+// words ("usage limit reached") and the API's ("rate limit", rate_limit_error).
+const LIMIT_WORDS = /\b(?:usage|rate)[ _-]?limit/i;
+// And how one says that the sign-in cannot be used, which no second run mends: "Please run /login", "Invalid
+// API key", "OAuth token has expired", "authentication_error", "Your organization has disabled Claude
+// subscription access", "Credit balance is too low". A loose match on purpose. It is read only in a run that
+// failed, and a wrong yes holds observing after the first such run and not the third.
+const ACCESS_WORDS = /\/login\b|\blog(?:ged)?[ -]?in\b|\bsign(?:ed)?[ -]?in\b|\bauthenticat|\bunauthori[sz]ed\b|\bforbidden\b|\bpermission_error\b|\b(?:api key|oauth|credit balance|subscription|access|disabled)\b/i;
+// And how one says the model it was asked for is not one it can use: Claude Code's "There's an issue with the
+// selected model (…). It may not exist or you may not have access to it", the API's not_found_error for "model: …".
+// Heard only where the words name the model that was asked for: that one says "access" too, and is no sign-in's.
+const MODEL_WORDS = /\bissue with the selected model\b|\bmodel\b[^\n]{0,120}\b(?:may not exist|does not exist|not found|not available|isn't available|not supported)\b|\bnot_found_error\b/i;
+
+/** The first of what a run said, on one line, for a log. */
+const inBrief = (text) => oneLine(text).slice(0, 200);
+
+/**
+ * What a run (startRun) came to: { out } is the CLI's one JSON object (Claude Code
+ * 2.1.304: is_error, result, structured_output, api_error_status,
+ * total_cost_usd, usage, modelUsage), { bad: why } a reply that cannot be
+ * used and is worth asking for again, { hold: why } a reason to stop asking
+ * for a while: a usage or rate limit, or a command that could not be
+ * started at all. { failed: why, access, model } is a run that ended without
+ * an answer: the command exited with an error, or answered with one that
+ * speaks of the sign-in or of access (`access`, also a 401 or a 403) or of
+ * the model it was `asked` for (`model`). That is the machine's trouble and
+ * not what was asked: the caller counts it apart, and holds observing when it
+ * goes on (observe.noteFailedStart).
+ *
+ * An error that shows the model ran is a reply, if one that cannot be used,
+ * however the command exited: the run was paid tokens, or it stopped at a
+ * limit of its own (`error_max_turns`). What it was asked is what failed
+ * there, and not the machine.
+ *
+ * The limit words and the access words are looked for only in a run that
+ * failed. A good reply about a repository's own rate limiter or its login
+ * page says them too, and is neither.
+ *
+ * `who` is what the run is called in what this says.
+ */
+export function readRun(run, { asked = null, who = 'the observer' } = {}) {
+  if (run.unstarted) return { hold: run.unstarted, unstarted: true };
+  if (run.timedOut) return { bad: `no answer in ${Math.round(run.limitMs / 100) / 10} s` };
+  let out = null;
+  try {
+    out = JSON.parse(run.stdout);
+  } catch {}
+  if (!out || typeof out !== 'object' || Array.isArray(out)) out = null;
+  const said = `${typeof out?.result === 'string' ? out.result : ''}\n${run.stderr}`;
+  const failed = run.code !== 0 || !out || out.is_error === true;
+  const status = Number(out?.api_error_status);
+  // `cli` is that object wherever there was one, for what the run cost (usageOf): a reply that cannot be used was paid for too
+  if (status === 429 || (failed && LIMIT_WORDS.test(said))) return { hold: `usage or rate limit: ${inBrief(said)}`, cli: out };
+  if (run.code !== 0 || out?.is_error === true) {
+    // a command that exits with an error may have said why on its stdout, as text
+    const heard = out ? said : `${run.stdout.slice(0, 2000)}\n${run.stderr}`;
+    const model = typeof asked === 'string' && asked !== '' && heard.includes(asked) && MODEL_WORDS.test(heard);
+    const access = !model && (status === 401 || status === 403 || ACCESS_WORDS.test(heard));
+    const spent = usageOf(out);
+    const ran = !model && !access && out !== null && (spent.tokens_in + spent.tokens_out > 0 || /^error_max/.test(String(out.subtype ?? '')));
+    if (!ran && run.code !== 0) return { failed: `${who} exited with ${run.code ?? run.signal}: ${inBrief(heard)}`, access, model, cli: out };
+    if (!ran && (access || model)) return { failed: `${who} answered with an error: ${inBrief(said)}`, access, model, cli: out };
+  }
+  if (!out) return { bad: `${who}'s output is not JSON: ${inBrief(run.stdout)}` };
+  if (out.is_error === true || run.code !== 0) return { bad: `${who} answered with an error: ${inBrief(said)}`, cli: out };
+  return { out, cli: out };
+}
+
+/**
+ * What a run cost, as the CLI's reply says it: the tokens that went in and
+ * came out, the ones read from and written to the prompt cache, the dollars
+ * at list price (`total_cost_usd`: on a subscription nothing is charged, and
+ * it is what the run would have cost), and the model that answered, by its
+ * id. Zeros and null where the reply says none, as for a run that never
+ * answered.
+ */
+export function usageOf(cli) {
+  const usage = cli?.usage && typeof cli.usage === 'object' ? cli.usage : {};
+  const models = cli?.modelUsage && typeof cli.modelUsage === 'object' ? Object.keys(cli.modelUsage) : [];
+  const count = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
+  return {
+    tokens_in: count(usage.input_tokens),
+    tokens_out: count(usage.output_tokens),
+    cache_read: count(usage.cache_read_input_tokens),
+    cache_write: count(usage.cache_creation_input_tokens),
+    cost_usd: count(cli?.total_cost_usd),
+    model: models[0] ?? null,
+  };
 }

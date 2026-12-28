@@ -1,0 +1,55 @@
+{
+  "you": "mira",
+  "places": [
+    {
+      "key": "P1",
+      "at": { "space": "sp_plovrikweb" },
+      "name": "plovrik web",
+      "repositories": [
+        { "repo": "plovrik/storefront", "room": "rm_storefront" },
+        { "repo": "plovrik/ledger", "room": "rm_ledger" }
+      ],
+      "people": [
+        { "login": "mira", "name": "Mira Osten" },
+        { "login": "tbrevnov", "name": "Anatoly Brevnov" },
+        { "login": "dkrem", "name": "Dasha Kremenova" },
+        { "login": "samo", "name": "Sam Okell" }
+      ],
+      "tasks": [
+        { "id": "tk_human", "title": "Кнопка «позвать человека» в чате поддержки" },
+        { "id": "tk_attach", "title": "Raise the attachment limit to 20 MB" }
+      ],
+      "decisions": [
+        { "id": "D-19", "title": "Поддержка отвечает только в чате", "text": "Почту поддержки закрываем с понедельника, отвечаем только в чате.", "status": "active", "meeting": { "title": "Поддержка", "at": "2026-12-15T09:00:00.000Z" } },
+        { "id": "D-17", "title": "Weekend support is on duty from 10 to 16", "text": "On Saturdays and Sundays somebody answers from 10 to 16.", "status": "active", "meeting": { "title": "Support, one more time", "at": "2026-12-17T09:00:00.000Z" } },
+        { "id": "D-11", "title": "The free plan includes three lockers", "text": "An account on the free plan can use three lockers.", "status": "active", "meeting": { "title": "Pricing", "at": "2026-11-05T10:00:00.000Z" } },
+        { "id": "D-14", "title": "Parcel photos are deleted after 60 days", "text": "The photo taken at a locker is deleted 60 days after pick-up.", "status": "active", "meeting": { "title": "Storage", "at": "2026-11-19T10:00:00.000Z" } }
+      ]
+    },
+    {
+      "key": "P2",
+      "at": { "space": "sp_courier" },
+      "name": "courier app",
+      "repositories": [{ "repo": "plovrik/courier-app", "room": "rm_courier" }],
+      "people": [
+        { "login": "mira", "name": "Mira Osten" },
+        { "login": "tbrevnov", "name": "Anatoly Brevnov" },
+        { "login": "samo", "name": "Sam Okell" },
+        { "login": "junh", "name": "Jun Halvey" }
+      ],
+      "tasks": [{ "id": "tk_vibrate", "title": "Vibrate when a scan fails" }],
+      "decisions": [
+        { "id": "D-12", "title": "The courier app supports Android 10 and later", "text": "Older versions of Android get no updates.", "status": "active", "meeting": { "title": "Devices", "at": "2026-11-12T10:00:00.000Z" } }
+      ]
+    },
+    {
+      "key": "P3",
+      "at": { "room": "rm_pantrybot" },
+      "name": "mira-osten/pantry-bot",
+      "repositories": [{ "repo": "mira-osten/pantry-bot", "room": "rm_pantrybot" }],
+      "people": [{ "login": "mira", "name": "Mira Osten" }],
+      "tasks": [],
+      "decisions": []
+    }
+  ]
+}

@@ -11,7 +11,7 @@
 // Verified against https://cursor.com/docs/hooks — see docs/ADAPTERS.md.
 //
 // One script handles four events, dispatched on `hook_event_name`:
-//   beforeSubmitPrompt → cache the prompt as this conversation's task hint
+//   beforeSubmitPrompt → report that a prompt was given, never its words
 //   afterFileEdit      → report the edit
 //   sessionEnd         → close the session out
 //   preToolUse         → the advisory, before an edit (see adviseBeforeEdit)
@@ -42,12 +42,9 @@ const {
   httpJson,
   loadConfig,
   parseJson,
-  readSessionCache,
   readStdin,
   summarizeChange,
   toRepoRelative,
-  truncate,
-  writeSessionCache,
 } = lib;
 
 const GLOBAL = process.argv.includes('--global');
@@ -258,7 +255,6 @@ async function main() {
   // build sends, falling back keeps the end on the session it belongs to
   // instead of ending a phantom `unknown` one and leaving the real one active.
   const sessionId = input.conversation_id || input.session_id || 'unknown';
-  const cache = readSessionCache(sessionId);
 
   // The payload carries `user_email` (the Cursor account), but identity has to
   // match whatever the same person's Claude Code hooks and git commits send, or
@@ -289,29 +285,23 @@ async function main() {
       body: { ...body, ...extra },
     });
   };
-  // AGENTMASH_HINTS=0 (or share_hints false) keeps this developer's prompts on
-  // this machine, as it does in the Claude Code hooks: every event still goes
-  // out, so they are seen working, only without what they asked for. The
-  // prompt is still kept here, where it never leaves the machine.
-  const hintOf = (hint) => (config.shareHints ? hint || null : null);
+  // No event carries a prompt's words (task_hint is always null here): what a
+  // developer asked their agent stays on this machine, and teammates see what
+  // the agent said it is doing instead, in its claim (claim_work). The prompt
+  // event still goes out, so they are seen working.
 
   if (event === 'beforeSubmitPrompt') {
-    // What the person typed, as the Claude Code prompt hook reads it: the
-    // wrappers a harness puts around a turn taken out (userPromptText), a
-    // secret pasted into it masked (redactSecrets), then its first
-    // PROMPT_CHARS, the 500 every hook sends. A lib.mjs from before those
-    // reads the prompt as it came, cut to the 200 this adapter sent then.
+    // Only a turn the person typed is a prompt, as the Claude Code prompt hook
+    // reads it: the wrappers a harness puts around a turn taken out
+    // (userPromptText). Its words are only looked at, never sent.
     const typed = lib.userPromptText?.({ prompt: input.prompt }) ?? (typeof input.prompt === 'string' ? input.prompt : '');
-    const hint = truncate(lib.redactSecrets?.(typed) ?? typed, lib.PROMPT_CHARS ?? 200);
-    if (!hint) return;
-    cache.task_hint = hint;
-    writeSessionCache(sessionId, cache);
-    await post({ event_type: 'prompt', tool: 'beforeSubmitPrompt', task_hint: hintOf(hint) });
+    if (!typed.trim()) return;
+    await post({ event_type: 'prompt', tool: 'beforeSubmitPrompt', task_hint: null });
     return;
   }
 
   if (event === 'sessionEnd') {
-    await post({ event_type: 'session_end', tool: 'sessionEnd', task_hint: hintOf(cache.task_hint) });
+    await post({ event_type: 'session_end', tool: 'sessionEnd', task_hint: null });
     return;
   }
 
@@ -346,7 +336,7 @@ async function main() {
     git_branch: getGitBranch(where.top),
     // which checkout, by an id that names neither machine nor folder (lib.mjs, checkoutId)
     checkout_id: lib.checkoutId?.(where.top) ?? null,
-    task_hint: hintOf(cache.task_hint),
+    task_hint: null,
     // Cursor's `edits` is shaped exactly like Claude Code's MultiEdit input, so
     // the same summarizer produces the same "+12/-3 lines, touching X".
     change_summary: summarizeChange('MultiEdit', { edits: input.edits || [] }, { names: !blind }),

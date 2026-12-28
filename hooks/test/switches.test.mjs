@@ -1,6 +1,6 @@
 // The on/off settings a developer writes in their environment or a .env
-// (AGENTMASH_HINTS, AGENTMASH_DIFFS, AGENTMASH_WORKTREE, AGENTMASH_STRICT,
-// AGENTMASH_DISABLE) take the spellings people use for one: 1, true, on, yes
+// (AGENTMASH_HINTS, AGENTMASH_DIFFS, AGENTMASH_WORKTREE,
+// AGENTMASH_SHARED_CONTEXT, AGENTMASH_STRICT, AGENTMASH_DISABLE) take the spellings people use for one: 1, true, on, yes
 // and 0, false, off, no, in any case, with a comment after the value in a .env.
 // Each of these used to understand one word: AGENTMASH_HINTS=false sent the
 // whole prompt, and AGENTMASH_DISABLE=true left AgentMash on. A value none of
@@ -53,6 +53,26 @@ test('in a .env, each sharing switch is off for every way of saying off, a comme
     assert.equal(configWith([])[key], true, 'unset: on, by default');
     assert.equal(configWith([`${name}=`])[key], true, 'set to nothing is unset');
     assert.equal(configWith([], { [committed]: false })[key], false, 'unset: as config.json says');
+  }
+});
+
+test('AGENTMASH_SHARED_CONTEXT reads the same words in a .env, and the environment stands before it', () => {
+  const name = 'AGENTMASH_SHARED_CONTEXT';
+  const hears = (...lines) => configWith(lines).hearContext;
+  delete process.env[name];
+  for (const v of OFF) assert.equal(hears(`${name}=${v}`), false, `${name}=${v}`);
+  for (const v of ON) assert.equal(hears(`${name}=${v}`), true, `${name}=${v}`);
+  assert.equal(hears(`${name}=0 # not on this machine`), false, 'a comment after the value');
+  assert.equal(hears(`${name}=never`), false, 'a word it does not know keeps this machine from being told');
+  assert.equal(hears(), true, 'unset: on, by default');
+  assert.equal(hears(`${name}=`), true, 'set to nothing is unset');
+  try {
+    process.env[name] = '1';
+    assert.equal(hears(`${name}=0`), true);
+    process.env[name] = 'off';
+    assert.equal(hears(`${name}=1`), false);
+  } finally {
+    delete process.env[name];
   }
 });
 

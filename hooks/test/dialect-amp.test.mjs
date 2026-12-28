@@ -227,7 +227,7 @@ test('edits reach the room as amp:Edit and amp:Write with their line counts, and
 
     const events = (await eventsOf(server, 3, 6000)).map((r) => r.body);
     const asked = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([asked.tool, asked.task_hint, asked.session_id], ['amp', 'give the user a role', prompt.thread.id]);
+    assert.deepEqual([asked.tool, asked.task_hint, asked.session_id], ['amp', null, prompt.thread.id]);
     const edits = events.filter((e) => e.event_type === 'edit').map((e) => [e.tool, e.file_path, e.change_summary, e.session_id]);
     assert.deepEqual(edits.sort(), [
       ['amp:Edit', 'src/models/user.ts', '+2/-1 lines', edit.thread.id],
@@ -277,7 +277,7 @@ test("what a shell command changed is reported as amp:Bash, from the working tre
     const edits = (await eventsOf(server, 2, 6000)).map((r) => r.body).filter((e) => e.event_type === 'edit');
     assert.deepEqual(
       edits.map((e) => [e.tool, e.file_path, e.change_summary, e.task_hint]),
-      [['amp:Bash', 'src/a.ts', 'changed by a Bash command', 'bump a']]
+      [['amp:Bash', 'src/a.ts', 'changed by a Bash command', null]]
     );
   } finally {
     await server.close();

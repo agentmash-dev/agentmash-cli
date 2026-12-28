@@ -12,17 +12,18 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as lib from '../lib.mjs';
 import * as observe from '../observe.mjs';
+import { tempDir } from './tmp.mjs';
 
 const SECRET = `ghp_${'a1B2c3D4e5'.repeat(3)}`;
 
 function freshHome() {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-test-')));
+  const dir = fs.realpathSync(tempDir('observe-test-'));
   process.env.AGENTMASH_HOME = dir;
   return dir;
 }
 
 function scratchRepo() {
-  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-repo-')));
+  const top = fs.realpathSync(tempDir('observe-repo-'));
   const git = (...args) => execFileSync('git', args, { cwd: top, stdio: 'pipe' }).toString().trim();
   git('init', '-q', '-b', 'main');
   fs.mkdirSync(path.join(top, 'src'));
@@ -76,6 +77,21 @@ test('a file\'s own text is never spooled: a read says how much, an edit says ok
 
   const grep = observe.spoolEvent('tool', tool('Grep', { pattern: 'x' }, { numFiles: 3, content: 'const hush = 1;' }));
   assert.ok(grep.outcome.includes('numFiles') && !grep.outcome.includes('hush'));
+});
+
+test('of the tools that carry what was shared with some people only their use is spooled', () => {
+  freshHome();
+  const names = ['mcp__agentmash__share_context', 'mcp__plugin_agentmash_agentmash__shared_context', 'agentmash.review_decisions', 'mcp__agentmash__decisions', 'mcp__agentmash__why', 'share_context'];
+  for (const name of names) {
+    for (const kind of ['tool', 'fail']) {
+      const input = { ...tool(name, { text: 'hush', file: '/repo/hush.md', path: '/repo/hush.md' }, [{ type: 'text', text: 'hush' }]), error: 'hush' };
+      const event = observe.spoolEvent(kind, input);
+      assert.ok(!JSON.stringify(event).includes('hush'), name);
+      assert.deepEqual([event.tool, event.input, event.outcome, event.ok, event.files], [name, {}, '', kind === 'tool', []]);
+      assert.ok(observe.renderBatch([event]).includes(name));
+    }
+  }
+  assert.ok(JSON.stringify(observe.spoolEvent('tool', tool('mcp__other__why', { q: 'seen' }, 'seen'))).includes('seen'), 'another server\'s tool of that name');
 });
 
 test('a failed tool call is its own kind, with the error', () => {
@@ -383,6 +399,31 @@ test('every line of the log has a number one more than the last, and a line from
   assert.deepEqual(observe.pendingLines('acme__app', null), []);
 });
 
+// A finding in the person's own words (`quoted`) holds only words from their
+// prompt, word for word (checkObservations). No prompt's words leave this
+// machine (Damir's decision of 2026-12-05), so a room that shares is never
+// owed one, nor any line about it; the observer's other findings go as before.
+test('a finding in the person\'s own words is never sent to a room that shares, nor any line about it', () => {
+  freshHome();
+  const now = 1_700_000_000_000;
+  localObs(now, 'o_plain', 'the tag parser drops empty attributes', 'main', 5);
+  observe.addObservation(
+    'acme__app',
+    { id: 'o_said', ts: now - 4 * MIN, type: 'rule', title: 'never edit the migrations by hand', facts: ['never edit the migrations by hand, regenerate them'], files: [], agent: 'claude-code', branch: 'main', seen: 1, quoted: true },
+    now - 4 * MIN
+  );
+  // what this machine noted of the quoted one after: told to a session here, and found again
+  observe.noteTold('acme__app', 'o_said', { session: 's1', now: now - 3 * MIN });
+  observe.noteSeenAgain('acme__app', 'o_said', { now: now - 2 * MIN });
+
+  const owed = observe.pendingLines('acme__app', { sharing: true, share_since: 0, sent: 0 });
+  assert.deepEqual(owed.filter((line) => line.op === 'add').map((line) => line.obs.id), ['o_plain'], 'the plain finding goes, the quoted one never does');
+  assert.ok(!owed.some((line) => line.id === 'o_said' || line.obs?.id === 'o_said'), 'nor a line about it');
+  assert.ok(!JSON.stringify(owed).includes('migrations'), 'not a word of it');
+  // and it is still this machine's to tell its own sessions
+  assert.ok(observe.readObservations('acme__app').some((obs) => obs.id === 'o_said'));
+});
+
 test('the team\'s findings are in the index beside this machine\'s: this branch first, then what more people found, then the newest, each with who found it', () => {
   freshHome();
   const now = 1_700_000_000_000;
@@ -521,7 +562,7 @@ test('a teammate\'s text is held to the check the note before an edit uses, unde
 });
 
 test('beside a lib.mjs from before the shared check, a teammate\'s text passes this file\'s own as it did, under the same header', async (t) => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-old-lib-')));
+  const dir = fs.realpathSync(tempDir('observe-old-lib-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.copyFileSync(new URL('../observe.mjs', import.meta.url), path.join(dir, 'observe.mjs'));
   // Today's lib.mjs with the check and the header kept to itself: to a file
@@ -573,7 +614,7 @@ test('a command is read as its simple commands, and what quotes, $( ) and a here
 });
 
 test('a command works in the folder its leading cds take it to', () => {
-  const at = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-dir-')));
+  const at = fs.realpathSync(tempDir('observe-dir-'));
   const other = path.join(at, 'other', 'app');
   const home = os.homedir();
   assert.equal(observe.workDir('npm test', at), at);
@@ -592,7 +633,7 @@ test('a batch happened in the working tree most of its calls work in, not the on
   freshHome();
   const started = scratchRepo().top;
   const work = scratchRepo().top;
-  const nowhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-nowhere-')));
+  const nowhere = fs.realpathSync(tempDir('observe-nowhere-'));
   const call = (tool, input, files = []) => ({ ...toolEvent(1, tool, input), cwd: started, files });
   const prompt = { kind: 'prompt', ts: 0, session: 's1', cwd: started, text: 'fix it' };
 
@@ -1261,7 +1302,7 @@ test('in a partial clone, and past the time the worker gives it, a finding is he
   assert.match(observe.staleIn(finding, top), /total in src\/calc\.ts is not as it was/, 'asked, git says the lines changed');
 
   // every git call a stale check makes, written down by a git that stands in front of the real one
-  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-git-')));
+  const bin = fs.realpathSync(tempDir('observe-git-'));
   const calls = path.join(bin, 'calls');
   const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$@" >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
@@ -2382,7 +2423,7 @@ test('no stale vote is cast where what it says cannot be established: of a findi
   const PATH = process.env.PATH;
   try {
     none('no git to ask', () => {
-      process.env.PATH = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'observe-no-git-')));
+      process.env.PATH = fs.realpathSync(tempDir('observe-no-git-'));
     });
   } finally {
     process.env.PATH = PATH;

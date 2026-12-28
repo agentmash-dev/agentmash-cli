@@ -1,0 +1,8 @@
+- sam brought printed labels. ink smears as soon as its wet
+- two ways out: laminate, or thermal paper
+- laminate = 3x per roll. nobody wants that
+- thermal fades after ~6 months, but a label lives 2 weeks max so who cares
+- ok going with thermal paper, from the next print run
+- the template is still in the storefront, src/labels/template.ts. sam takes the lamination margin out there
+- do we reprint the old ones too? didnt get to it
+- next time: locker doors

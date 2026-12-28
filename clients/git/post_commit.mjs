@@ -217,9 +217,10 @@ async function main() {
   // id and is closed out below — leaving it "active" would be a lie the
   // dashboard repeats for an hour.
   const sessionId = `commit-${short}`;
-  // The subject is what the author says they did, sent where the hooks send a
-  // prompt, so AGENTMASH_HINTS=0 (or share_hints false) keeps it on this
-  // machine as it keeps a prompt there: the commit's files still go out. A
+  // The subject is what the author says they did, written for the team's
+  // history, so it goes as the task hint of the commit's files, the one hint
+  // the room keeps (no prompt's words go anywhere). AGENTMASH_HINTS=0 (or
+  // share_hints false) keeps it on this machine: the commit's files still go out. A
   // secret in it is masked as a prompt's is (redactSecrets in lib.mjs); a lib
   // from before that sends it as it is.
   const written = subjectParts.join('\n');
@@ -233,7 +234,8 @@ async function main() {
   // id; a lib.mjs from before that path posts it the way this client always
   // did, once, and forgets it.
   const post = (body) => {
-    const event = { developer, session_id: sessionId, git_branch: branch, task_hint: subject, timestamp, ...body };
+    // surface: the git hook's commits, whatever else this machine runs (server/src/impact-contract.ts Surface)
+    const event = { developer, session_id: sessionId, git_branch: branch, task_hint: subject, timestamp, surface: 'git', ...body };
     if (lib.reportEvent) return lib.reportEvent(config, event, { hook: 'git_post_commit', project: repo });
     return httpJson('POST', `${config.url}/events`, {
       room: config.room,

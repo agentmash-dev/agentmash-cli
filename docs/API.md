@@ -60,7 +60,14 @@ the same:
 - A room key in a query string (`?room=mash_…`) answers 400 `key_in_url` everywhere but
   `/api/v1/live` and `/api/v1/stream`, because a browser cannot set a header on a WebSocket or
   an `EventSource`. Anywhere else it would land in every access log between you and us.
-- `/api/v1` reads no cookie, so a page open in someone's browser cannot call it as them.
+- `/api/v1` reads no cookie, so a page open in someone's browser cannot call it as them. The one
+  exception is agentmash.dev's own pages (the cabinet): the `/api/v1/lobby` routes they call (the
+  spaces, their tasks, the hive, the room's people, plan and agent-hours, your profile, the lobby,
+  its stream and impact, shared files and decisions; `webSession` in the OpenAPI document) take the website's sign-in
+  from a same-origin page with no other credential, as a machine's sign-in (of shared files and decisions only the
+  lists, the numbers and the mutes; the rest answers 403 `machine_token_required`). Another site's page is refused (403
+  `cross_site`), a write's body must be JSON (415 `json_required`), a sign-in whose push access is stale answers 401
+  `reauth`, and an answer opened that way carries no CORS header.
 
 **Which one to use.** A room key is a shared secret with no expiry, for one room: right for CI
 and bots. A personal token is a person's, for their own tools: it opens what its login can push
@@ -121,7 +128,9 @@ Over HTTP, with the machine's sign-in as the Bearer: `POST /api/v1/tokens` with 
 | `GET /api/v1/lookup?repo=owner/name` | Which room a repository reports to, for a sign-in or a token |
 | `GET /api/v1/room` | The room, for any credential that opens it |
 | `GET /api/v1/me` | Who this credential is |
+| `GET /api/v1/wrapped?year=…` | Your own counts for a calendar year, for `npx agentmash wrapped`: `collisions`, the warnings your agents were shown before editing a file a teammate's agent was working on, and `chatMentions`, your hive messages that named a teammate's agent. A person's credential, no room; the rooms you open; what the server still keeps of the year. 400 `invalid_request` for a year outside 2026 to now. It only reads |
 | `POST /api/v1/tokens`, `GET /api/v1/tokens`, `DELETE /api/v1/tokens/{id}` | Personal API tokens |
+| `POST /api/v1/promo/redeem` | Redeem a promo code, `{ "code" }`, case ignored, with a machine's sign-in (`npx agentmash redeem <code>`): days of agent-hours with no limit for the signed-in person, in every free room, drawing nothing from their free month. Once a person per code; again says when the pass ends (`already`). 404 `promo_unknown`; 410 `promo_disabled`, `promo_expired` or `promo_used_up`; 429 `too_many_tries`, ten codes an hour |
 | `/api/v1/lobby/invites`, `/api/v1/lobby/members`, `/api/v1/lobby/presence`, `/api/v1/lobby/profile` | Teammates: invites by GitHub login, who is online and what each is doing, profiles ([below](#teammates-invites-who-is-online-profiles-the-lobby)) |
 | `/api/v1/lobby/inbox` | Teammate requests: ask a teammate's agent for something, and answer what you were asked ([below](#teammate-requests-the-inbox)) |
 | `GET /api/v1/lobby/context` | The room in a few lines, for an agent to read: who is at work on what, claims, files more than one person changed ([below](#the-room-for-an-agent-the-context-block)) |
@@ -208,6 +217,16 @@ What each field means is [PROTOCOL.md](../PROTOCOL.md#4-the-event), and what a c
 or down is [§6](../PROTOCOL.md#6-what-a-client-must-do-on-failure): a hard timeout, no retries,
 and on any failure, nothing at all.
 
+A report may say where it came from in `surface`: `harness`, `plugin:<harness>` (lowercase), `cli` or `git`, set by
+whoever installed the hooks. Any other value is dropped, never the report.
+
+A hook that showed its agent a warning before an edit may say so with `event_type: "warning"`, `file_path`,
+`warning_level` (`active`, `stale`, `parallel`, `recent` or `nearby`), `strict`, `acknowledged` and `timestamp`, and
+`subagent` and `surface` when it has them; never the advice's words. It is never recorded as an event (no
+agent-hours, presence, activity or collision) and is answered 202 `{ "ok": true, "warning": "accepted" }`, or
+`"ignored"` from a server that counts no impact, or for a session that is someone else's (whoever sent its first event,
+or a hosted session's login), which keeps nothing of it; 400 `invalid_warning` says what is wrong.
+
 ### Live: a WebSocket, or server-sent events
 
 `GET /api/v1/live` upgrades to a WebSocket (a plain GET answers 426 `upgrade_required`); `GET /api/v1/stream` sends the same frames as
@@ -289,7 +308,7 @@ restart ends every share, and the app starts it again.
 The room is told that a share is open, never what is in it: a client that sends
 `x-agentmash-lobby-features` with `share` gets `share: { "id", "invite", "since" }` (or null) on
 each session in `GET /api/v1/lobby`, and a `session_upsert` on the lobby stream when a share
-starts or ends. Nothing of a share is written anywhere: no table, no log line, no audit row.
+starts or ends. Nothing of a live share is written anywhere: no table, no log line, no audit row.
 
 ## Teammates: invites, who is online, profiles (the lobby)
 
@@ -311,8 +330,9 @@ a personal token (`amp_`) only reads, and sets its own profile unless it is held
 | `GET /api/v1/lobby/members` | person, room ref | everyone the room opens to: online or not, and their sessions at work |
 | `GET /api/v1/lobby/members/{login}/activity` | person, room ref | a teammate's last 7 days in every room you are both in |
 | `GET /api/v1/lobby/plan` | person, room ref | the plan the room bills to, its seats here and its notices, for the app's settings; the subscription's status and the account's seats only to whoever may read its plan; an upgrade link only on a free plan where plans are counted |
-| `GET /api/v1/lobby/agent-hours` | person, room ref | the room's agent-hours this month, for the app's meter: the plan and its terms, and on free with an hour limit `agent_hours` (used of 40, warning at 32, the ceiling at 50, `state` ok, warning, exhausted or ceiling, when they reset), this room's people and agents by name, the account's other rooms as minutes alone, and `you`, where you stand as the heartbeat judges it; `upgrade_url` and `checkout_url`, both null with billing off. It only reads |
+| `GET /api/v1/lobby/agent-hours` | person, room ref | the room's agent-hours this month, for the app's meter: the plan and its terms, and on free with an hour limit `agent_hours` (your own month, since the hours are each developer's: used of 40, warning at 32, the ceiling at 50, `state` ok, warning, exhausted or ceiling, when they reset), this room's people and agents by name, the account's other rooms as minutes alone, and `you`, where you stand as the heartbeat judges it; `upgrade_url` and `checkout_url`, both null with billing off. It only reads |
 | `GET /api/v1/lobby/profile`, `PUT /api/v1/lobby/profile` | person, no room | your display name: `{ "display_name": "Damir I." }`, or `null` for your login |
+| `GET /api/v1/lobby/agents` | person, no room | `{ "agents": [{ "tool", "surface", "last_report_at", "repos" }], "machines": { "signed_in", "last_used_at" } }`: your own agents of the last 30 days in the rooms you open, newest first |
 | `PUT /api/v1/lobby/profile/avatar`, `DELETE /api/v1/lobby/profile/avatar` | person, no room | your picture: the image itself as the body |
 | `GET /api/v1/lobby/avatars/{login}/{hash}` | none | a picture, by the link `avatar_url` gives |
 
@@ -394,16 +414,17 @@ when a paid team has more developers this period than it pays for (`seats`: paid
 period, so one put away stays away until the period turns. The dashboard's `/activity` carries the
 same `seats_full` notices as `plan_notices`. Each member is `{ "login", "display_name",
 "avatar_url", "is_you", "joined", "invited_by", "joined_at", "vouched", "online", "last_online_at",
-"status", "sessions" }`: `joined` is `github`, `owner` or `invite`; `vouched` is a member by
-invite's, `true` while `invited_by` can push there and `false`, offline and with no sessions, once
-they can't (the room is closed to them until someone invites them again), and `null` for everyone
-else; `status`
-is `working` (an agent of theirs at work here), `online` (an app open), `idle` (their sessions here
-went quiet) or `offline`, the list in that order, 200 at most. `sessions` are theirs at work in this
-room as the lobby shows them: `id`, `kind`, `agent`, `model`, `status`, `presence`, `intent`,
-`branch`, `files` (the 5 they edited last), `started_at`, `updated_at`, `accepts_inbox`,
-`attention` and `activity`. `invited` is the room's invites waiting. Ask again every 30 s while the
-list is on screen.
+"status", "sessions" }`, with "agentmash_ready" before "status": `joined` is `github`, `owner` or
+`invite`; `vouched` is a member by invite's, `true` while `invited_by` can push there and `false`,
+offline and with no sessions, once they can't (the room is closed to them until someone invites
+them again), and `null` for everyone else; `status` is `working` (an agent of theirs at work here),
+`online` (an app open), `idle` (their sessions here went quiet) or `offline`, the list in that
+order, 200 at most. `agentmash_ready` is `true` when a machine is signed in as them or a session of
+theirs reported here, `false` when neither is so, and `null` once the room is closed to them.
+`sessions` are theirs at work in this room as the lobby shows them: `id`, `kind`, `agent`, `model`,
+`status`, `presence`, `intent`, `branch`, `files` (the 5 they edited last), `started_at`,
+`updated_at`, `accepts_inbox`, `attention` and `activity`. `invited` is the room's invites waiting.
+Ask again every 30 s while the list is on screen.
 
 **A teammate's week.** `GET /api/v1/lobby/members/{login}/activity?days=7&limit=100&before=…&before_id=…`
 is `{ "login", "display_name", "avatar_url", "since", "rooms", "items", "next_before",
@@ -459,9 +480,10 @@ named; every answer is `no-store`.
 | Method and path | Credential | What it does |
 | --- | --- | --- |
 | `GET /api/v1/lobby/spaces` | person | `{ "you", "spaces": [Space] }`: the spaces you are in and open a room of, newest `active_at` first, 50 at most |
-| `GET /api/v1/lobby/spaces/repos` | person | `{ "you", "repos": [{ "repo", "room_ref", "label", "you_open", "you_can_push", "by_invite", "in_space", "space_id" }] }`: the rooms you open, then the repositories you can push to with no room yet (`room_ref` null); `in_space` when its room is in a space already, `space_id` that space's id when you are in it (null otherwise) |
+| `GET /api/v1/lobby/spaces/repos` | person | `{ "you", "repos": [{ "repo", "room_ref", "label", "you_open", "you_can_push", "by_invite", "in_space", "space_id", "private", "pushed_at" }] }`: the rooms you open, then the repositories you can push to with no room yet (`room_ref` null), the last pushed to first; `in_space` when its room is in a space already, `space_id` that space's id when you are in it (null otherwise); `private` and `pushed_at` as GitHub listed them at your last sign-in (null where it did not say) |
+| `POST /api/v1/lobby/spaces/repos/connect` | machine | `{ "repo": "owner/name" }`: give a repository you could push to at your last sign-in a room, as the site's connect does (403 `no_access`, 402 past your plan). 201 `{ "repo", "already": false }` when made, 200 `already: true` when it had one |
 | `GET /api/v1/lobby/spaces/{id}` | person | `{ "space" }`: one space, as you see it |
-| `POST /api/v1/lobby/spaces` | machine | `{ "name", "description", "rooms": ["rm_…"], "members": ["login"] }`: make one, the first room home. 201 `{ "space", "invites" }` |
+| `POST /api/v1/lobby/spaces` | machine | `{ "name", "description", "rooms": ["rm_…"], "members": ["login" or { "login", "role" }] }`: make one, the first room home; your own login with a role sets yours. 201 `{ "space", "invites" }` |
 | `PATCH /api/v1/lobby/spaces/{id}` | machine | `{ "name" }`, `{ "description" }` or both: any member renames it. `{ "space" }` |
 | `DELETE /api/v1/lobby/spaces/{id}` | machine | its maker deletes it (once the maker left, anyone who manages it); its rooms stay. 204 |
 | `POST /api/v1/lobby/spaces/{id}/rooms` | machine | `{ "room_ref" }`: add a room you open, last. `{ "space" }` |
@@ -469,6 +491,7 @@ named; every answer is `no-store`.
 | `PUT /api/v1/lobby/spaces/{id}/home` | machine | `{ "room_ref" }`: make another of its rooms home. `{ "space" }` |
 | `POST /api/v1/lobby/spaces/{id}/members` | machine | `{ "login" }`: add someone, invited to each room they don't open. `{ "space", "invites" }` |
 | `DELETE /api/v1/lobby/spaces/{id}/members/{login}` | machine | your own login leaves it; someone else's is taken out. `{ "space" }`, `null` once you left it or it went with its last member |
+| `PATCH /api/v1/lobby/spaces/{id}/members/{login}` | machine | `{ "role": "Frontend" }` or `null`: a member's role, 40 characters at most (400 `invalid_space`); your own always, anyone's if you manage the space (403 `cannot_manage_space`), 404 `member_not_found`. `{ "space" }` |
 | `GET /api/v1/lobby/spaces/{id}/canvas` | person | `{ "canvas": { "space_id", "version", "positions" } }`: where its agents and groups sit, the positions you may see |
 | `PATCH /api/v1/lobby/spaces/{id}/canvas` | machine | `{ "moves": [{ "key", "x", "y" }] }`: move nodes, as one version. `{ "version", "positions" }` |
 | `GET /api/v1/lobby/spaces/{id}/canvas/context` | person | `{ "context": { "space_id", "version", "items", "wires" } }`: the context on its canvas you may see, items without their text |
@@ -483,7 +506,7 @@ named; every answer is `no-store`.
 A `Space` is `{ "id": "sp_…", "name", "description", "created_by", "created_at", "updated_at",
 "version", "home_room_ref", "rooms": [{ "room_ref", "repo", "label", "home", "you_open",
 "you_can_invite", "invite_waiting" }], "members": [{ "login", "display_name", "avatar_url",
-"is_you", "online", "last_online_at", "added_by", "added_at", "rooms_open", "invites_waiting" }],
+"is_you", "online", "last_online_at", "added_by", "added_at", "role", "rooms_open", "invites_waiting" }],
 "you_can_manage", "you_can_delete", "live": { "agents", "working", "waiting" }, "active_at" }`.
 `version` is 1 when it is made and one more on every change; a write that changes nothing (a room
 or a person added who is in it already, or taken out who isn't) answers the space as it is.
@@ -494,9 +517,10 @@ Worked out on every read, never kept. A space you are not in, or open none of th
 `space_not_found`, the same as one that isn't there. A room's repository and label are told only
 to a member who opens it or has an invite to it waiting; to anyone else it is its `room_ref` alone
 (`repo` and `label` null). The rest only from the rooms you open: `live` and `active_at`, and of the other
-members whether they are online, which of those rooms they open (`rooms_open`) and where an invite
-waits for them (`invites_waiting`). A personal token held to repositories opens only those
-repositories' rooms here, and sees no space without one of them.
+members whether they are online, whether agentmash runs for them yet (`agentmash_ready` after `last_online_at`, `null`
+for someone you share no open room with), which of those rooms they open (`rooms_open`) and where an invite waits for
+them (`invites_waiting`). A personal token held to repositories opens only those repositories' rooms here, and sees no
+space without one of them.
 
 **Who changes one.** Any member renames it or changes its description. Someone who can push to its
 home room's repository manages it (`you_can_manage`): adds and takes out rooms and people, and
@@ -633,6 +657,78 @@ taken out or deleted, someone gone from the space and the space deleted are one 
 when they take any of it, told as `canvas_context` with `removed` alone to each who saw what went
 (the space deleted: at the version after its last).
 
+## What was counted (impact)
+
+What agentmash counted for a space, or for one of your own sessions: the numbers the end-of-session receipt, the
+plugins and the cabinet show. Counted events only: warnings shown before an edit by level, what became of them
+(`steered`, `proceeded`, of which `proceeded_acknowledged` in strict mode, and `pending`), overlaps that reached a
+person, collisions settled before merge, claims and the edits routed around them, people and agents active,
+agent-minutes and parallel agent-minutes. Never tokens, money or time saved, and no number of any one person's. The
+shapes are `server/src/impact-contract.ts`, and `docs/plans/surfaces/contract.md` says them in prose.
+
+| Method and path | Credential | What it does |
+| --- | --- | --- |
+| `GET /api/v1/lobby/impact` | person, no room | `?space=sp_…&since=…&until=…` a space's numbers over a window (the last 7 days when none is named, never past now, never further back than the shortest history its counted rooms keep), members only (404 `space_not_found` for anyone else), counting only the space's rooms you open (and a token's repositories); or `?room=rm_…&since=…&until=…` one repository's numbers over a window, the same answer under `room` (404 `room_not_found` for a room you don't open, as for one that does not exist); or `?session=…` one of your own sessions with each of its warnings (404 `session_not_found` for anyone else's, as for one that does not exist). One of the three, else 400 `invalid_impact`. It only reads |
+
+A server that counts nothing yet has no such path (404). `source` says whether the numbers were counted (`live`) or
+are a fixed example (`stub`): show a stub's as an example only. In a space's answer, `people` lists you and the
+others whose sessions are shared, by login, each with how many agents in which tools and nothing else.
+`hot_files` counts the window's hot files (edited by two or more sessions) by kind, all seven in order: `lockfiles`,
+`routes`, `shared_types`, `configs`, `tests`, `styles`, `other`, each with its `files`, their `edits` and the `warnings`
+shown on them. In a space's and a room's answer `findings` has `found`, what agents found out in the window where the
+room shares it (`share_observations`), and `told`, how many sessions were told one before an edit. Never whose, and
+nothing of a room that does not share it now.
+
+## Files shared with a team's agents (the lobby)
+
+A person gives a text file to the agents of everyone in a place, or of the people they name there: a space, or a
+repository's room when it is in no space. Nobody else can learn that it exists. A server has these routes only with
+`AGENTMASH_CONTEXT` on; without it they are paths that do not exist (404 `not_found`), which is how a client tells "this
+server does not share files" from "no such file". Whole examples are in `docs/plans/context/contract.md`, the shapes in
+`server/src/shared-context-contract.ts`. A server that has none of them also leaves out three fields that came with them:
+`agentmash_ready` of a member, `findings` of an impact answer, and `share_observations` in a room's settings on the website.
+
+| Method and path | Credential | What it does |
+| --- | --- | --- |
+| `POST /api/v1/lobby/shared-context` | a machine's sign-in | Sends one, its next version, or changes who has it: `{ "space" or "room", "title", "text", "summary", "to": "everyone" or logins, "expect" }`. 201 for a new one |
+| `GET /api/v1/lobby/shared-context` | a machine's sign-in, or the website's | What you sent and what you were given in `?space=` or `?room=`, never the text, and `members`: everybody a file there can go to, and you. `&list=sent` or `received`, `&limit=`, `&before=`. `?left=1` instead: your own in places you no longer open |
+| `GET /api/v1/lobby/shared-context/{id}` | a machine's sign-in | The text. `?session=` counts it as opened there. 410 `context_taken_back` for people it had reached |
+| `DELETE /api/v1/lobby/shared-context/{id}` | a machine's sign-in | Takes it back: the text and the summary are deleted |
+| `GET /api/v1/lobby/shared-context/mutes` | a machine's sign-in, or the website's | Whose files your sessions are not told of |
+| `PUT /api/v1/lobby/shared-context/mutes/{login}` | a machine's sign-in, or the website's | `{ "muted": true }` or `false`. The same answer for any login, and 409 `context_full` past 1,000 |
+| `GET /api/v1/lobby/shared-context/stats` | a machine's sign-in, or the website's | `?space=` or `?room=`, `&days=7` or `30`: files shared, people reached, sessions that opened them, of what you sent or were given |
+
+A share that is not yours, one you were left out of, one in a place that is gone and an id nobody ever made all answer
+404 `context_not_found` with the same body. A personal API token (`amp_`) is given nothing here (403
+`machine_token_required`), and the website never a text. An agent's hooks ask for what is new with `context_for` on
+`GET /team`, `GET /check` and `POST /events` ([PROTOCOL.md](../PROTOCOL.md) §5).
+
+## What a team decided (the lobby)
+
+Decisions from a team's meetings, each saved after a person of it said yes. Only with `AGENTMASH_DECISIONS` on, as
+above. A number (`D-14`) is a place's own, so every route with an id also takes `?space=` or `?room=`.
+
+| Method and path | Credential | What it does |
+| --- | --- | --- |
+| `POST /api/v1/lobby/decisions` | a machine's sign-in | Saves what one review agreed to, `{ "decisions", "tasks" }`, all of it or nothing. A next step's `decision` is a place in `decisions` or the id of one that is saved. A refusal carries `item`: which one it was |
+| `GET /api/v1/lobby/decisions` | a machine's sign-in, or the website's | Those you may see. `&status=active` (as without it), `cancelled` or `all`, `&q=` words, `&file=` a path, `&limit=`, `&before=` |
+| `GET /api/v1/lobby/decisions/{id}` | a machine's sign-in, or the website's | One, with what it cancelled or was cancelled by, its tasks (`login` is whose next step each was saved as, or null), files and commits |
+| `POST /api/v1/lobby/decisions/{id}/cancel` | a machine's sign-in | `{ "because" }`, which may be left out |
+| `POST /api/v1/lobby/decisions/{id}/reopen` | a machine's sign-in | Whoever saved or cancelled it. `{ "replacement": "keep" or "cancel" }` when another one holds in its place. Not `cancel` when somebody who sees that one would not see this one (409 `audience_too_narrow`) |
+| `POST /api/v1/lobby/decisions/why` | a machine's sign-in | The decision behind `{ "commits", "files", "task" }`, as `linked` (every step from the decision to a commit is on record), `likely` (`missing` says which steps are not) or `none`. It only reads, and nothing of the question is kept |
+
+A decision that is not for you answers 404 `decision_not_found`, as a number nobody has does.
+
+A person saves 20 times an hour and 200 decisions a day (429 `decision_limit`, with `Retry-After`). A
+place holds 2,000 decisions, cancelled ones counted (409 `decisions_full`).
+
+A decision is kept as long as its space, or the room of a repository in no space, cancelled or not,
+with the tasks and commits it led to. `POST /rooms/purge` leaves it and takes what the room knew of
+which session made each commit, so that `why` answers `likely` at most where it said `linked`.
+Somebody who is taken out of the place loses what was for them by name, for good. Which sessions
+were told of a decision is forgotten after 30 days. When a login passes to another account, what the
+old one saved for others stays, saved by `ghost`, and what it saved for nobody else goes.
+
 ## Tasks (the lobby)
 
 What the lobby app's Tasks page runs on: a space's tracker. A task has a short id of its space's
@@ -714,16 +810,15 @@ sets two headers, never from what the agent asked: `x-agentmash-agent`, its kind
 `codex`…: from the agent's own token in the daemon, from the name its client gives at `initialize`
 in the hooks' server, `agent` for a name the lobby doesn't know), and `x-agentmash-agent-session`,
 its lobby session (the hooks' server sends the one the desktop app started it in,
-`AGENTMASH_LOBBY_SESSION`, and none outside it). The server makes who wrote: the agent
-with its session when that is your own session live now in a room of the space you open, else its
-kind alone with you as its owner, never someone else's agent. A kind that is no agent's, or a
-session with no kind, is 400 `invalid_task`; no header is you. An agent makes a task, changes one
-and comments on one, and puts on or takes off only itself (by its own session) and people, never
-another agent; a move in the order (`after`), a delete or an undo with an agent header is 403
-`agent_forbidden`. All of one person's
-agents together make 120 tasks an hour and 720 changes and comments an hour (429
-`agent_limit`, with `Retry-After`), and each of their writes counts toward the person's own counts
-too. The list's `"agent_writes": true` says a server takes them; one from before leaves it out.
+`AGENTMASH_LOBBY_SESSION`; outside it the conversation's own, Claude Code's or Codex's, which the server takes only
+where it keeps decisions, for `why`). The server makes who wrote: the agent with its session when that is your own
+session live now in a room of the space you open, else its kind alone with you as its owner, never someone else's agent.
+A kind that is no agent's, or a session with no kind, is 400 `invalid_task`; no header is you. An agent makes a task,
+changes one and comments on one, and puts on or takes off only itself (by its own session) and people, never another
+agent; a move in the order (`after`), a delete or an undo with an agent header is 403 `agent_forbidden`. All of one
+person's agents together make 120 tasks an hour and 720 changes and comments an hour (429 `agent_limit`, with
+`Retry-After`), and each of their writes counts toward the person's own counts too. The list's `"agent_writes": true`
+says a server takes them; one from before leaves it out.
 
 **Undo.** Any member who sees a task takes back an agent's line for 24 hours, unless what it changed
 changed again since: `POST …/undo` with the line's `event_id`. It is the undoer's own write, one
@@ -747,8 +842,8 @@ activity (an agent's comment undone).
 
 ## Teammate requests (the inbox)
 
-What `npx agentmash ask` and `npx agentmash inbox` run on, and the MCP server's `check_inbox`
-and `reply_to_teammate`: one person in a room asks a teammate's agent for something, and
+What `npx agentmash ask` and `npx agentmash inbox` run on, and the MCP server's `check_inbox`,
+`ask_teammate` and `reply_to_teammate`: one person in a room asks a teammate's agent for something, and
 nothing runs until that teammate says yes. A request is stored as `pending`, signed by the
 server (`server_sig`) and told to both people. Only someone who can push to the room's
 repository, or who joined it by an invite that holds, sends one or is sent one.
@@ -783,7 +878,9 @@ session of theirs that takes teammate requests (404 `session_not_found` otherwis
 otherwise), and a chain of replies ends after three (400 `hop_limit`). The body is 32,000
 characters at most, with none a person can't see: zero-width, bidi and tag characters are
 refused (400 `body_hidden_chars`), since what the person approves has to be what their agent
-reads. Not to yourself (400 `self_send`), nor to someone who can't push to the room's repository
+reads. A body that holds what looks like a key, a token or a password (the shapes in
+`server/src/redact.ts`) is refused too (400 `body_secret`): the sender signs it as sent, so the
+server will not rewrite it, and a key sent to a teammate is a leak. The team chat refuses the same. Not to yourself (400 `self_send`), nor to someone who can't push to the room's repository
 (404 `recipient_not_member`). The same text to the same person within 10 minutes is 409
 `duplicate`, with the first one's `message_id`. A sender sends 10 a minute (429
 `rate_limited`), and a person has 50 open in a room at most (429 `inbox_full`).
@@ -824,16 +921,16 @@ your request, which names a route and never its address, a header or a body.
 
 | Status | Codes |
 | --- | --- |
-| 400 | `room_required`, `key_in_url`, `ambiguous_credentials`, `invalid_credentials`, `file_path_not_relative`, `invalid_request`, `invalid_login`, `self_invite`, `invalid_display_name`, `invalid_space`, `invalid_canvas`, `invalid_task`, `invalid_item`, `invalid_wire`, `self_send`, `hop_limit`, `body_hidden_chars` |
+| 400 | `room_required`, `key_in_url`, `ambiguous_credentials`, `invalid_credentials`, `file_path_not_relative`, `invalid_request`, `invalid_login`, `self_invite`, `invalid_display_name`, `invalid_space`, `invalid_canvas`, `invalid_task`, `invalid_item`, `invalid_wire`, `invalid_impact`, `invalid_warning`, `invalid_context`, `invalid_decision`, `self_send`, `hop_limit`, `body_hidden_chars`, `body_secret` |
 | 401 | `room_unauthorized`, `reauth`, `signed_out`, `invalid_token`, `token_required`, `api_token_v1_only`, `unauthorized` |
-| 402 | From a server that enforces plans, `upgrade_url` saying where to upgrade: `seat_limit` (the plan has no seat left), `agent_hours_limit` (the free plan's agent-hours for the month are used and this is a new session; `resets_at` says when they come back), `repo_in_free_team` (the repository is connected to another free team's room) or `free_plan_sign_in` (on free, nobody GitHub vouched for sent it) |
-| 403 | `insufficient_scope`, `token_repo_forbidden`, `machine_token_required`, `person_required`, `not_invited`, `cannot_invite`, `cannot_remove`, `not_invitee`, `not_inviter`, `cannot_manage_space`, `cannot_delete_space`, `room_not_open`, `agent_forbidden`, `wire_not_yours`, `not_recipient`, `not_sender`, `token_unverified`, `closed`, `room_key_required`, `room_key_public`, `sign_in_required`, `cross_site`, `forbidden` |
-| 404 | `not_connected`, `not_found`, `session_not_found`, `recipient_not_member`, `parent_not_found`, `space_not_found`, `task_not_found`, `item_not_found`, `wire_not_found` |
-| 409 | `token_limit`, `device_key_required`, `room_not_connected`, `already_member`, `invite_closed`, `not_member_by_invite`, `space_full`, `room_in_space`, `last_room`, `canvas_full`, `tracker_full`, `cannot_undo`, `items_full`, `already_wired`, `item_wired`, `duplicate`, `invalid_transition` |
-| 410 | `room_deleted` |
+| 402 | From a server that enforces plans, `upgrade_url` saying where to upgrade: `seat_limit` (the plan has no seat left), `agent_hours_limit` (the sender's own free agent-hours for the month are used and this is a new session; `resets_at` says when they come back) or `free_plan_sign_in` (on free, nobody GitHub vouched for sent it) |
+| 403 | `insufficient_scope`, `token_repo_forbidden`, `machine_token_required`, `person_required`, `not_invited`, `cannot_invite`, `cannot_remove`, `not_invitee`, `not_inviter`, `cannot_manage_space`, `cannot_delete_space`, `room_not_open`, `agent_forbidden`, `wire_not_yours`, `not_recipient`, `not_sender`, `not_author`, `token_unverified`, `closed`, `room_key_required`, `room_key_public`, `sign_in_required`, `cross_site`, `forbidden` |
+| 404 | `promo_unknown`, `not_connected`, `not_found`, `session_not_found`, `recipient_not_member`, `parent_not_found`, `space_not_found`, `room_not_found`, `member_not_found`, `task_not_found`, `item_not_found`, `wire_not_found`, `context_not_found`, `decision_not_found` |
+| 409 | `token_limit`, `device_key_required`, `room_not_connected`, `already_member`, `invite_closed`, `not_member_by_invite`, `space_full`, `room_in_space`, `last_room`, `canvas_full`, `tracker_full`, `cannot_undo`, `items_full`, `already_wired`, `item_wired`, `context_changed`, `context_full`, `newer_decision`, `audience_too_narrow`, `decision_exists`, `decision_changed`, `replacement_needed`, `decisions_full`, `duplicate`, `invalid_transition` |
+| 410 | `room_deleted`, `context_taken_back`, `promo_disabled`, `promo_expired`, `promo_used_up` |
 | 413, 415 | the body is too large; send JSON (`json_only`), or a picture that is PNG, JPEG or WebP (`unsupported_image`) |
 | 426 | `upgrade_required`: that address is a WebSocket |
-| 429 | `rate_limited`, `stream_limit`, `share_limit`, `invite_limit`, `space_limit`, `tracker_limit`, `agent_limit`, `canvas_limit`, `inbox_full`, with `Retry-After` |
+| 429 | `too_many_tries`, `rate_limited`, `stream_limit`, `share_limit`, `invite_limit`, `space_limit`, `tracker_limit`, `agent_limit`, `canvas_limit`, `context_limit`, `decision_limit`, `inbox_full`, with `Retry-After` |
 
 ## Rate limits
 

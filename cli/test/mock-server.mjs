@@ -38,6 +38,8 @@ export function startMockServer({
   repo = null,
   settingsRefusal = null,
   supportsSharing = true,
+  // what GET /api/v1/lobby/spaces lists, to a machine's sign-in; null: a server with no spaces
+  spaces = null,
 } = {}) {
   const requests = [];
   // what POST /rooms/settings set, as /rooms/self then says it
@@ -149,6 +151,9 @@ export function startMockServer({
         return roomExists
           ? send(200, { room: ROOM, label: 'team repo', room_ref: 'rm_abc123', token_mode: 'off' })
           : send(404, { error: 'no such room' });
+      }
+      if (url.pathname === '/api/v1/lobby/spaces') {
+        return spaces === null ? send(404, { error: 'Not Found', code: 'not_found' }) : send(200, { you: 'bob', spaces });
       }
       if (url.pathname === '/activity') {
         return send(200, {

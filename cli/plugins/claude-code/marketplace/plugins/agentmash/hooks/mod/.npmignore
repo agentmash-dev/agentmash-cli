@@ -1,0 +1,2 @@
+# the mod's tests run with `claude plugin test` from this checkout; the npm package ships none
+test/

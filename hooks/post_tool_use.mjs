@@ -70,10 +70,14 @@ function holdExitGuard(budgetMs) {
  * Send one event, through the path that logs a report that does not arrive.
  * A lib.mjs from before that log sends it the way this hook always did. What
  * the room answers of requests waiting for this person is kept for this
- * hook's next run to say (keepInboxNote, sayInboxNews).
+ * hook's next run to say (keepInboxNote, sayInboxNews). With `asks`, the
+ * session is told in the answer what teammates shared, and that is kept for
+ * the next hook its agent hears (keepContextNote): one report of a call asks.
  */
-async function report(config, body, projectDir) {
+async function report(config, body, projectDir, asks = false) {
   if (subagent) body = { ...body, subagent };
+  const context = asks && lib.asksContext?.({ config, sessionId: body.session_id, agentId: subagent, client: CLIENT, at: 'later' }) === true;
+  if (context) body = { ...body, context_for: true };
   const answer = lib.reportEvent
     ? await lib.reportEvent(config, body, { hook: 'post_tool_use', project: projectDir })
     : await httpJson('POST', `${config.url}/events`, {
@@ -85,6 +89,7 @@ async function report(config, body, projectDir) {
         body,
       });
   lib.keepInboxNote?.(body.session_id, answer);
+  if (context) lib.keepContextNote(body.session_id, answer);
   return answer;
 }
 
@@ -151,13 +156,20 @@ async function reportCommand(input, config, projectDir, sessionId, prompt, times
  * reports one, when HEAD moved on its branch (see commitCatchUp in lib.mjs):
  * a teammate's agent is told of the work by its commit from then on, and
  * checks its own history for it. Read from the reflog, never a pull, a merge
- * or a rebase. Nothing where the git client is installed, which reports it
- * itself, and nothing beside a lib.mjs from before.
+ * or a rebase. Where the git client is installed, which reports it itself,
+ * only that this session made it is told, and beside a lib.mjs from before
+ * nothing. What the command was, printed and took goes along, to tell the
+ * commits it made itself, whose reports name this session (made_in), from one
+ * somebody made by hand meanwhile. None of the three leaves this machine.
  */
 async function reportNewCommits(input, config, projectDir, sessionId) {
   if (!lib.commitCatchUp) return;
   holdExitGuard(config.reportTimeoutMs);
-  await lib.commitCatchUp(config, sessionId, projectDir, { developer: getDeveloper(config, input?.cwd), hook: 'post_tool_use' });
+  await lib.commitCatchUp(config, sessionId, projectDir, {
+    developer: getDeveloper(config, input?.cwd),
+    hook: 'post_tool_use',
+    ran: { command: input?.tool_input, said: input?.tool_response, ms: input?.duration_ms },
+  });
 }
 
 /** The files the command changed in the working tree (see reportCommand's note above). */
@@ -182,7 +194,8 @@ async function reportLook(input, config, projectDir, sessionId, prompt, timestam
       tool: toolOf(input.tool_name),
       git_branch: getGitBranch(look.top),
       checkout_id: lib.checkoutId?.(look.top) ?? null,
-      task_hint: config.shareHints ? prompt.task_hint || null : null,
+      // never a prompt's words (see user_prompt_submit.mjs)
+      task_hint: null,
       prompt_id: prompt.prompt_id ?? null,
       symbols: null,
       agent_type: lib.crewAgentOf?.(input?.agent_type) ?? null,
@@ -221,7 +234,7 @@ async function reportFiles(input, named, projectDir, sessionId, prompt, timestam
   for (const { where } of shown) lib.noteWorktreeEdit?.(where.top, where.rel);
   lib.noteTouched?.(sessionId, shown.map(({ where }) => where.rel));
   await Promise.all(
-    shown.map(({ file, where }) =>
+    shown.map(({ file, where }, i) =>
       report(
         config,
         {
@@ -232,14 +245,15 @@ async function reportFiles(input, named, projectDir, sessionId, prompt, timestam
           file_path: where.rel,
           git_branch: getGitBranch(where.top),
           checkout_id: lib.checkoutId?.(where.top) ?? null,
-          task_hint: config.shareHints ? prompt.task_hint || null : null,
+          task_hint: null,
           prompt_id: prompt.prompt_id ?? null,
           change_summary: composeSummary(file.summary, null),
           symbols: null,
           agent_type: lib.crewAgentOf?.(input?.agent_type) ?? null,
           timestamp,
         },
-        projectDir
+        projectDir,
+        i === 0
       )
     )
   );
@@ -368,9 +382,10 @@ async function main() {
       // name in a clone of its own is told this write is not in its tree.
       checkout_id: lib.checkoutId?.(where.top) ?? null,
       // The prompt this edit was made under, which by now may not be the
-      // session's newest. Its id goes with hints off too: it is random, and
-      // says only which edits one prompt caused.
-      task_hint: config.shareHints ? prompt.task_hint || null : null,
+      // session's newest: its id only, which is random and says only which
+      // edits one prompt caused. Never its words, which stay on this machine
+      // (see user_prompt_submit.mjs).
+      task_hint: null,
       prompt_id: prompt.prompt_id ?? null,
       change_summary: summary || null,
       // read from the file where it is, not where the agent's path would put
@@ -384,7 +399,8 @@ async function main() {
       diff: diffPassed ? diff : undefined,
       timestamp,
     },
-    projectDir
+    projectDir,
+    true
   );
 }
 

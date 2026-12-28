@@ -14,9 +14,12 @@
 //   npx agentmash token     personal API tokens for /api/v1 (token.mjs)
 //   npx agentmash ask       send a teammate a request for their agent (inbox.mjs)
 //   npx agentmash inbox     the requests teammates sent you, and yours to them (inbox.mjs)
+//   npx agentmash context   the files you share with teammates' agents, and theirs with yours (context.mjs)
 //   npx agentmash hook      the generic hook's command line, for any agent's hook settings (hook.mjs)
 //   npx agentmash digest    the room's week, to the terminal, Slack or Telegram (digest.mjs)
 //   npx agentmash observe   keep what Claude Code finds out as notes for its next session, and for the team's where a room shares
+//   npx agentmash wrapped   your year with coding agents, counted on this machine, as a story in the browser (wrapped/)
+//   npx agentmash redeem    redeem a promo code: days of agent-hours with no limit, for whoever this machine signed in as
 
 import fs from 'node:fs';
 import net from 'node:net';
@@ -28,6 +31,12 @@ import { AGENTS, agentFiles, agentPlaces, agentScripts, namesFolder, shown, vers
 import { KEY_OPENS, checkVisibility, isOrganization, repoVisibility } from './visibility.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// The Claude Code plugin's installer, when this package carries it (plugins/
+// ships from the release that lists it in package.json's files): without it,
+// login writes Claude Code's settings hooks as it always has, and nothing
+// else changes. Loaded once, here, because connecting agents runs in one pass.
+const claudePlugin = await import('./plugins/claude-code/install.mjs').catch(() => null);
+const pluginForm = () => claudePlugin?.pluginForm() ?? { plugin: undefined };
 const DEFAULT_SERVER = (process.env.AGENTMASH_SERVER || 'https://agentmash.dev').replace(/\/+$/, '');
 const HOOK_FILES = [
   'lib.mjs',
@@ -42,9 +51,9 @@ const HOOK_FILES = [
 // Not a hook, but it installs like one: dependency-free, copied into the repo,
 // committed, and picked up by a teammate's `git pull`.
 const MCP_LAUNCHER = 'mcp_launcher.mjs';
-// The MCP server the launcher starts, and its two helpers: plain Node like the
+// The MCP server the launcher starts, and its three helpers: plain Node like the
 // hooks, beside the lib.mjs they import, so a teammate needs no npm install.
-const MCP_SERVER_FILES = ['mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs'];
+const MCP_SERVER_FILES = ['mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'mcp_context.mjs', 'mcp_decisions.mjs'];
 const INSTALLED_FILES = [...HOOK_FILES, MCP_LAUNCHER, ...MCP_SERVER_FILES];
 const MCP_SERVER_NAME = 'agentmash';
 // Non-Claude-Code clients of the same protocol, copied in beside the hooks so
@@ -1175,7 +1184,10 @@ function upgradeMcpEntry(repo) {
 
 function writeConfig(repo, config) {
   fs.mkdirSync(meshDir(repo), { recursive: true });
-  fs.writeFileSync(configPath(repo), JSON.stringify(config, null, 2) + '\n');
+  // where these hooks' reports come from (hooks/lib.mjs reportSurface): the CLI's own, unless the config says
+  // otherwise. A plugin's hooks say their own (AGENTMASH_SURFACE), which goes before this
+  const written = { ...config, surface: config.surface ?? 'cli' };
+  fs.writeFileSync(configPath(repo), JSON.stringify(written, null, 2) + '\n');
 }
 
 function wire(repo, config, { gitHook = true, forceHooksPath = false } = {}) {
@@ -2184,10 +2196,9 @@ function reportFix(f, { repoInstall, budgetMs = 0, lib = null }) {
       // an address built here would be one the server may not serve
       case 'seat_limit':
         return `the team's plan has no seat left for this developer this period: ${f.upgrade_url || 'upgrade it'}`;
+      // the free plan's agent-hours are each developer's own: the sender's month is the one used up
       case 'agent_hours_limit':
-        return `the team's free plan has used its agent-hours this month, so new sessions are not shared until they reset on the 1st (UTC): ${f.upgrade_url || 'upgrade it'}`;
-      case 'repo_in_free_team':
-        return `this repository is connected to another free team's room: connect this checkout to it with npx agentmash connect, or upgrade: ${f.upgrade_url || 'upgrade it'}`;
+        return `you have used your free agent-hours this month, so your new sessions are not shared until they reset on the 1st (UTC): ${f.upgrade_url || 'upgrade it'}`;
       case 'free_plan_sign_in':
         return "on the free plan an agent's work is shared once its developer signs in with GitHub: npx agentmash login, then start a new session";
       default:
@@ -2672,6 +2683,22 @@ const PRESENCE_TAG = {
   ended: 'session ended',
 };
 
+/**
+ * The name of the space a room is in, as this machine's sign-in sees it (GET /api/v1/lobby/spaces: the space holding
+ * the room as one the person opens), for status to say; null in no space, not signed in to that server, without the
+ * room's ref, or when the server could not say. A null prints nothing: status never says a room is in no space when
+ * it could not ask. The name goes out as one line with nothing hidden in it.
+ */
+async function spaceOfRoom(url, roomRef) {
+  const login = readUserLogin();
+  if (!login || !roomRef || login.url.replace(/\/+$/, '') !== url.replace(/\/+$/, '')) return null;
+  const res = await api('GET', `${url}/api/v1/lobby/spaces`, { user: login.token, timeoutMs: 3000 });
+  const spaces = res.ok && Array.isArray(res.json?.spaces) ? res.json.spaces : [];
+  const held = spaces.find((s) => Array.isArray(s?.rooms) && s.rooms.some((r) => r?.room_ref === roomRef && r.you_open === true));
+  const name = typeof held?.name === 'string' ? held.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 60) : '';
+  return name || null;
+}
+
 async function cmdStatus(args) {
   const repo = args.repo ? path.resolve(args.repo) : findRepoRoot() || process.cwd();
   const conn = connection(repo);
@@ -2683,7 +2710,8 @@ async function cmdStatus(args) {
     return statusMachine(findRepoRoot(repo));
   }
 
-  const res = await api('GET', `${url}/activity`, { room, token: conn.token });
+  // the space the room is in, asked beside the room's activity, never before it (spaceOfRoom)
+  const [res, inSpace] = await Promise.all([api('GET', `${url}/activity`, { room, token: conn.token }), spaceOfRoom(url, conn.roomRef)]);
   if (!res.ok) {
     // the server's words, never its JSON
     die((await keyTurnedAway(res, conn)) ?? `could not read activity from ${url} ${c.dim(res.json?.error || res.text || `HTTP ${res.status}`)}`);
@@ -2691,6 +2719,7 @@ async function cmdStatus(args) {
 
   const { sessions = [], hot_files = [] } = res.json ?? {};
   console.log(`\n${c.bold('AgentMash')} ${c.dim(`· room ${room}`)}\n`);
+  if (inSpace) console.log(`  ${c.dim(`in the space ${inSpace}`)}\n`);
   const root = findRepoRoot(repo) || repo;
   if (sayRoomSplit(await roomSplit(root, conn)) !== null) console.log('');
   if (committedHooksPredatePrompts(root)) {
@@ -3084,6 +3113,8 @@ const OBSERVE_RECALL = 'observe_recall.mjs';
 const OBSERVE_WORKER = 'observe_worker.mjs';
 const OBSERVE_SYNC = 'observe_sync.mjs';
 const OBSERVE_FILES = ['observe.mjs', OBSERVE_SPOOL, OBSERVE_WORKER, OBSERVE_RECALL, OBSERVE_SYNC];
+/** Reading meetings (cli/meetings.mjs), at user level only: they do nothing until a note-taker is connected. */
+const MEETINGS_FILES = ['meetings.mjs', 'meetings_client.mjs', 'meetings_providers.mjs', 'meetings_pick.mjs', 'meetings_worker.mjs'];
 
 /**
  * The hooks a machine sign-in installs: a repository install's, less the MCP
@@ -3094,7 +3125,12 @@ const OBSERVE_FILES = ['observe.mjs', OBSERVE_SPOOL, OBSERVE_WORKER, OBSERVE_REC
  * hooks speak another dialect runs: at user level only, never committed. And
  * observing's scripts (OBSERVE_FILES), whether it is on or not.
  */
-const MACHINE_HOOK_FILES = [...HOOK_FILES, ...MCP_SERVER_FILES, 'agent_hook.mjs', ...OBSERVE_FILES];
+// mcp_app.mjs: the room view hosts that draw MCP Apps show beside two tools' text (generated from
+// cli/plugins/mcp-app), at user level only: a repository's install stays the set the web installer writes too, and
+// its server runs text-only, as a server without the file does
+// usage_ledger.mjs: the token counts stop.mjs and session_end.mjs keep on this machine for `wrapped`, at user level
+// only: a repository's copy of those two finds no ledger beside it and keeps none, as a hooks folder from before it does
+const MACHINE_HOOK_FILES = [...HOOK_FILES, ...MCP_SERVER_FILES, 'mcp_app.mjs', 'agent_hook.mjs', 'usage_ledger.mjs', ...OBSERVE_FILES, ...MEETINGS_FILES];
 /**
  * The generic hook's dialects, one file each in the hooks' dialects/ folder:
  * every one there is copied, so a new one needs no line here.
@@ -3337,16 +3373,46 @@ const CLAUDE = {
     const bin = which('claude', places.toolPath);
     return { found: Boolean(bin) || fs.existsSync(places.claude), bin };
   },
-  connect() {
-    return { status: installClaudeHooks() ? 'connected' : 'already', notes: [], where: shown(claudeSettingsFile()) };
+  // The agentmash plugin, when Claude Code's own `claude plugin` can install
+  // it (cli/plugins/claude-code/install.mjs): it carries the same hooks, the
+  // MCP server, the commands and the mod. The entries login wrote into the
+  // settings file before then come out, with a copy of the file kept beside
+  // it, or every hook would have two homes. Where the plugin cannot go in (no
+  // `claude` command, a marketplace named agentmash that does not list it),
+  // the settings entries stay as they always were, and the note says why.
+  connect(places) {
+    // the file as it is before Claude Code's install or our move changes it: the copy kept beside it is this
+    if (!claudePlugin) return { status: installClaudeHooks() ? 'connected' : 'already', notes: [], where: shown(claudeSettingsFile()) };
+    const original = claudePlugin.readSettingsText(claudeSettingsFile());
+    const plugin = claudePlugin.installPlugin({ places });
+    if (!plugin.ok) return { status: installClaudeHooks() ? 'connected' : 'already', notes: [plugin.why], where: shown(claudeSettingsFile()) };
+    const moved = claudePlugin.moveHooksToPlugin(claudeSettingsFile(), isMachineHookEntry, { original, write: (file, text) => writeFileSafely(file, text) });
+    const notes = [];
+    if (moved.removed) notes.push(`moved its hooks out of ${shown(claudeSettingsFile())} into the plugin; the file as it was is kept as ${shown(moved.backup)}`);
+    if (moved.invalid) notes.push(`${shown(claudeSettingsFile())} is not valid JSON, so any agentmash hooks in it stay until it is fixed and login runs again`);
+    return { status: plugin.status === 'already' && !moved.removed ? 'already' : 'connected', notes, where: `the agentmash plugin ${plugin.version}` };
   },
-  disconnect() {
+  disconnect(places) {
+    const plugin = claudePlugin?.uninstallPlugin({ places }) ?? { removed: false };
     const result = removeClaudeHooks();
-    return { status: result.removed ? 'removed' : 'absent', invalid: result.invalid ? [shown(claudeSettingsFile())] : [] };
+    return {
+      status: result.removed || plugin.removed ? 'removed' : 'absent',
+      invalid: result.invalid ? [shown(claudeSettingsFile())] : [],
+      notes: plugin.kept ? [plugin.kept] : [],
+    };
   },
   inspect() {
     const entries = machineHookEntries();
-    return { connected: entries.length > 0, events: [...new Set(entries.map((e) => e.event))], missing: [], where: shown(claudeSettingsFile()) };
+    const form = pluginForm();
+    return {
+      connected: entries.length > 0 || Boolean(form.plugin),
+      // 'plugin' (from the copy login keeps), 'marketplace' (from GitHub) or undefined, as the other agents' inspect says it
+      plugin: form.plugin,
+      version: form.version,
+      events: [...new Set(entries.map((e) => e.event))],
+      missing: [],
+      where: form.plugin ? `the agentmash plugin ${form.version}` : shown(claudeSettingsFile()),
+    };
   },
 };
 
@@ -3474,10 +3540,10 @@ async function cmdLoginMachine(args) {
   }
   // What the hooks send, said where the person signed in: Claude Code's first
   // session in a room says it too (sharingNote in hooks/lib.mjs), but not
-  // every agent shows a hook's line to the person. PROMPT_CHARS there.
+  // every agent shows a hook's line to the person.
   info(
-    "what your agents send to a connected repository's room: the first 500 characters of each prompt, and the names\n" +
-      '    of the files and functions changed, which your teammates and their agents see. AGENTMASH_HINTS=0 keeps your prompts here.'
+    "what your agents send to a connected repository's room: the task your agent states when it claims work, and the names\n" +
+      '    of the files and functions changed, which your teammates and their agents see. Your prompts never reach our server.'
   );
   // A checkout that carries a room of its own reports there, and this
   // machine's hooks step aside for it: the room just listed for its
@@ -3647,7 +3713,8 @@ async function signInMachine(server, args, { repos = [] } = {}) {
   const ready = await waitForSignIn(server, started.json.poll_token, seconds);
   if (!ready?.token) die(codeExpired(seconds));
 
-  writeUserLogin({ url: server, token: ready.token, login: ready.developer, created_at: new Date().toISOString() });
+  // surface: the hooks login installs report as the CLI's (hooks/lib.mjs reportSurface)
+  writeUserLogin({ url: server, token: ready.token, login: ready.developer, created_at: new Date().toISOString(), surface: 'cli' });
   return ready;
 }
 
@@ -3665,6 +3732,7 @@ async function cmdLogout(args = {}) {
   const observe = await observeLib();
   const observing = observe && (observe.isEnabled() || machineHookEntries(isObserveHookEntry).length > 0);
   if (observing) turnObservingOff(observe);
+  const meetings = await import('./meetings.mjs').then((m) => m.endMeetings({ hookDir: hookSourceDir() })).catch(() => []);
   const left = removeMachineHooks();
   if (!login || ended.ok) fs.rmSync(userLoginFile(), { force: true });
   fs.rmSync(path.join(agentmashHome(), 'rooms.json'), { force: true });
@@ -3687,6 +3755,7 @@ async function cmdLogout(args = {}) {
     sayLeftBehind(left);
   }
   if (observing) ok(`observing is off  ${c.dim('what it observed is kept on this machine')}`);
+  for (const line of meetings) ok(line);
   if (roomTokens) {
     ok(`removed the developer ${roomTokens === 1 ? 'token' : 'tokens'} npx agentmash login --room kept for ${plural(roomTokens, 'room')}`);
   }
@@ -3773,6 +3842,7 @@ async function cmdTools(args) {
     const state = agent.inspect(places);
     let said = state.connected ? (agent.mcpOnly ? 'connected · MCP only' : 'connected') : 'not connected';
     if (agent.readsClaude) said = 'runs Claude Code\'s hooks';
+    if (state.connected && state.plugin) said += state.plugin === 'marketplace' ? ' · from its marketplace' : ' · plugin';
     if (state.connected && state.warnings?.length) said += ' · switched off in part (npx agentmash doctor)';
     if (state.connected && state.approval && state.approval.approved < state.approval.total) {
       said += ` · hooks not approved yet (${agent.approvalHint?.short ?? 'approve them in the agent'})`;
@@ -3824,7 +3894,7 @@ function connectionProblem(rows) {
 function sayAgentsHere(rows) {
   const connected = rows.filter((row) => row.connected);
   if (connected.length) {
-    ok(`coding agents connected: ${andList(connected.map((row) => `${row.agent.name}${row.agent.mcpOnly ? ' (MCP only)' : ''}`))}`);
+    ok(`coding agents connected: ${andList(connected.map((row) => `${row.agent.name}${row.agent.mcpOnly ? ' (MCP only)' : ''}${row.state.plugin ? ' (plugin)' : ''}`))}`);
   }
   const problem = connectionProblem(rows);
   if (problem) bad(problem.text);
@@ -3865,6 +3935,9 @@ async function statusMachine(repo) {
   const reauth = who.json?.reauth === true;
   if (reauth) bad(REAUTH_PAUSED);
   sayAgentsHere(agentsHere());
+  // which form Claude Code has agentmash in, since the plugin and login's settings entries look the same from outside
+  const form = pluginForm();
+  if (form.plugin) info(`Claude Code runs agentmash as the agentmash plugin ${c.dim(form.version ?? '')}`);
   if (repo) await warnFailedReports(repo);
   const lib = await import(pathToFileURL(path.join(hookSourceDir(), 'lib.mjs')).href);
   const slug = repo ? lib.repoSlug?.(repo) : null;
@@ -3957,8 +4030,17 @@ async function doctorMachine(repo, { login, problems }) {
   const gone = [...new Set(scripts.filter((p) => !fs.existsSync(p)))];
   const places = agentPlaces();
   const here = agentsHere(places);
+  // which form Claude Code has agentmash in: the plugin, or login's entries in its settings (or, for a while, both)
+  const form = pluginForm();
   if (!readable) fail(`${file} is not valid JSON, so Claude Code runs none of its hooks — fix it, then run: npx agentmash login`);
-  else if (entries.length === 0) {
+  else if (form.plugin) {
+    if (!fs.existsSync(path.join(machineHookDir(), 'pre_tool_use.mjs'))) {
+      fail(`the agentmash plugin runs the hooks in ${shown(machineHookDir())}, which are not there, so it reports nothing — run: npx agentmash login`);
+    } else ok(`hooks installed in Claude Code by the agentmash plugin  ${c.dim(`${form.version} · ${form.plugin === 'plugin' ? shown(claudePlugin.localMarketplace()) : 'from a marketplace on GitHub'}`)}`);
+    if (entries.length) warn(`Claude Code also has agentmash hooks in ${file}: each runs once beside the plugin's, and npx agentmash login moves them into it`);
+  } else if (form.disabled) {
+    fail('the agentmash plugin is installed in Claude Code and turned off — turn it on in /plugin, or run: npx agentmash login');
+  } else if (entries.length === 0) {
     // not connected: said when it is installed, or when nothing else is connected either; else the agents that are say below
     const problem = connectionProblem(here);
     if (problem) fail(problem.text);
@@ -5953,6 +6035,10 @@ ${c.bold('agentmash')} — let your team see each other's work on one repository
                                  ${c.dim('(--room: in a committed install, prove this machine is you)')}
   ${c.bold('npx agentmash logout')}            sign this machine out and take agentmash back out of every agent
                                  ${c.dim('(--all: every other machine signed in as you too)')}
+  ${c.bold('npx agentmash watch')}             a live panel of your space, to sit beside your agent ${c.dim('(--demo)')}
+  ${c.bold('npx agentmash room')}              your space as a room: who is in which file, and what agentmash did ${c.dim('(--demo, on, off)')}
+  ${c.bold('npx agentmash codex')}             set agentmash up in Codex and start it ${c.dim('(doctor, uninstall, --dry-run)')}
+  ${c.bold('npx agentmash claude')}            set agentmash up in Claude Code as its plugin ${c.dim('(doctor, uninstall)')}
   ${c.bold('npx agentmash tools')} [add|remove <id>]  the coding agents on this machine:
                                  ${agentList}
   ${c.bold('npx agentmash observe')} <on|off|status|log|forget <id>>
@@ -5968,9 +6054,18 @@ ${c.bold('agentmash')} — let your team see each other's work on one repository
                                  a suggestion, read only, that runs only if they accept it
   ${c.bold('npx agentmash inbox')} [show|accept|deny|cancel <id>]  requests waiting for you, and the ones
                                  you sent; accept gives you the text to paste into your own agent
+  ${c.bold('npx agentmash context')} [share <file> --to <names>|read <id>|take-back <id>|mute <login>]
+                                 files shared with you and by you here; share gives a text file to your
+                                 teammates' agents, once you said yes at your terminal ${c.dim('(--help: its options)')}
+  ${c.bold('npx agentmash meetings')} [review|connect|disconnect <granola|wispr>]  what your meetings decided,
+                                 for your team's agents after your yes: the notes stay on this machine
   ${c.bold('npx agentmash hook')} --print-command --client <id> --event <event>
                                  the line to put in any agent's hook settings, for a tool agentmash
                                  has no connector for ${c.dim('(npx agentmash hook: its options)')}
+  ${c.bold('npx agentmash wrapped')}           your year with coding agents as a story in your browser, counted
+                                 on this machine ${c.dim('(--sample, --json, --no-open, --since <date>)')}
+                                 ${c.dim("(--words / --no-words: count your prompts' words, or don't)")}
+  ${c.bold('npx agentmash redeem')} <code>     redeem a promo code: days of agent-hours with no limit, for you
   ${c.bold('npx agentmash scan')} [path]       how often this repo's agents changed the same files, from its git
                                  history ${c.dim('(npx agentmash scan --help: its options)')}
   ${c.bold('npx agentmash digest')} [--since 7d]  this repo's room over a week: who worked on what, where the agents
@@ -6185,35 +6280,52 @@ function version() {
 }
 
 const [, , command, ...rest] = process.argv;
-// token, hook, ask and inbox read their own arguments, raw (token.mjs,
-// hook.mjs, inbox.mjs): to the shared parser --read-only and --print-command
+// token, hook, ask, inbox and context read their own arguments, raw (token.mjs,
+// hook.mjs, inbox.mjs, context.mjs): to the shared parser --read-only and --print-command
 // would take the next word as their value, a second --repo would end the
 // command, and a request's own words could read as flags. scan hands its
 // words, as they are, to agentmash-scan (scan.mjs), which reads them itself,
 // and digest to the digest the package carries (digest.mjs).
-const OWN_ARGS = new Set(['token', 'hook', 'ask', 'inbox', 'scan', 'digest']);
+// wrapped reads its own flags too (wrapped/index.mjs), and is loaded only
+// when it runs: none of its code is parsed for any other command.
+const OWN_ARGS = new Set(['token', 'hook', 'ask', 'inbox', 'context', 'meetings', 'scan', 'digest', 'codex', 'claude', 'watch', 'room', 'wrapped', 'redeem']);
 
 /**
- * The room a teammate request goes through, for ask and inbox: the one this
- * checkout reports to, by its ref, with this machine's sign-in to the server
- * it is on. { server, ref, token, login, repo }, or { problem } saying what is
- * missing and what fixes it. The sign-in is the person: only someone who can
+ * This machine's sign-in, `why` being what it is for: { login }, or { problem }
+ * saying how to sign in.
+ */
+function signIn(why) {
+  const login = readUserLogin();
+  if (login?.token?.startsWith('amu_')) return { login };
+  return {
+    problem:
+      `this machine is not signed in — run: npx agentmash login. ${why}, ` +
+      'by your GitHub sign-in, and never with a room key alone',
+  };
+}
+
+/** The person signed in here, on their server and in no room, for what needs no repository: { server, ref: '', token, login }, or { problem }. */
+function signedInPerson(why) {
+  const { login, problem } = signIn(why);
+  return problem ? { problem } : { server: login.url.replace(/\/+$/, ''), ref: '', token: login.token, login: login.login || '' };
+}
+
+/**
+ * The room a teammate request goes through, for ask and inbox, and a shared
+ * file, for context: the one this checkout reports to, by its ref, with this
+ * machine's sign-in to the server it is on. { server, ref, token, login, repo,
+ * root }, or { problem } saying what is missing and what fixes it, `why` being
+ * what the sign-in is for. The sign-in is the person: only someone who can
  * push to the room's repository sends, receives or answers a request, and the
  * server goes by who signed in, never by a name a checkout reports.
  */
-async function inboxRoom(repoArg) {
+async function inboxRoom(repoArg, why = 'a request to a teammate is sent and answered as you') {
   const repo = repoArg ? path.resolve(repoArg) : findRepoRoot();
   if (!repo || !findRepoRoot(repo)) {
     return { problem: `${repo || process.cwd()} is not inside a git repository — run this in your team's repository, or pass --repo <path>` };
   }
-  const login = readUserLogin();
-  if (!login?.token?.startsWith('amu_')) {
-    return {
-      problem:
-        'this machine is not signed in — run: npx agentmash login. a request to a teammate is sent and answered as you, ' +
-        'by your GitHub sign-in, and never with a room key alone',
-    };
-  }
+  const { login, problem } = signIn(why);
+  if (problem) return { problem };
   const conn = connection(repo);
   if (conn.url && conn.room) {
     // a repository install: its room, on its server, which has to be the one this machine signed in to
@@ -6229,11 +6341,11 @@ async function inboxRoom(repoArg) {
     }
     // the repository by its GitHub name where the checkout has one, for the inbox's heading
     const named = (await hooksLib())?.repoSlug?.(repo) ?? null;
-    return { server: conn.url.replace(/\/+$/, ''), ref, token: login.token, login: login.login || '', repo: named || path.basename(repo) };
+    return { server: conn.url.replace(/\/+$/, ''), ref, token: login.token, login: login.login || '', repo: named || path.basename(repo), root: findRepoRoot(repo) };
   }
   const found = await signedInRoom(repo, login);
   if (found.problem) return { problem: found.problem };
-  return { server: found.server, ref: found.ref, token: login.token, login: login.login || found.developer || '', repo: found.slug };
+  return { server: found.server, ref: found.ref, token: login.token, login: login.login || found.developer || '', repo: found.slug, root: findRepoRoot(repo) };
 }
 
 /**
@@ -6342,9 +6454,304 @@ const commands = {
   hook: () => import('./hook.mjs').then((m) => m.cmdHook(rest)),
   ask: () => import('./inbox.mjs').then((m) => m.cmdAsk(rest, { roomOf: inboxRoom })),
   inbox: () => import('./inbox.mjs').then((m) => m.cmdInbox(rest, { roomOf: inboxRoom })),
+  context: () =>
+    import('./context.mjs').then((m) =>
+      m.cmdContext(rest, {
+        roomOf: (repo) => inboxRoom(repo, 'a file is shared as you'),
+        person: () => signedInPerson('a file is taken back as you'),
+        shared: () => import(pathToFileURL(path.join(hookSourceDir(), 'mcp_context.mjs')).href),
+      })
+    ),
+  meetings: () =>
+    import('./meetings.mjs').then((m) =>
+      m.cmdMeetings(rest, {
+        hookDir: hookSourceDir(),
+        openBrowser,
+        setUp: async ({ signIn }) => {
+          if (signIn) return cmdLoginMachine({ _: [], noOpen: rest.includes('--no-open') });
+          console.log('');
+          sayAgents(connectAgents());
+        },
+        // for meetings review (meetings_review.mjs), where the person answers what their meetings decided
+        roomOf: (repo) => inboxRoom(repo, 'what was decided is saved as you'),
+        person: () => signedInPerson('what was decided is saved as you'),
+      })
+    ),
   scan: () => import('./scan.mjs').then((m) => m.cmdScan(rest)),
   digest: () => import('./digest.mjs').then((m) => m.cmdDigest(rest, { roomOf: digestRoom })),
+  codex: () => import('./codex/cli.mjs').then((m) => m.cmdCodex(rest, codexContext())),
+  claude: () => cmdClaude(rest),
+  watch: () => cmdWatch(rest),
+  room: () => cmdRoom(rest),
+  wrapped: () => import('./wrapped/index.mjs').then((m) => m.cmdWrapped(rest, wrappedContext())),
+  redeem: () => cmdRedeem(rest),
 };
+
+/**
+ * `npx agentmash redeem <code>`: a promo code (the server's promo.ts) for days of
+ * agent-hours with no limit, for the person this machine signed in as, in every
+ * repository they work in. The server says what happened, right or wrong; the
+ * code's case is the server's to ignore.
+ */
+async function cmdRedeem(argv) {
+  const code = String(argv[0] ?? '').trim();
+  if (!code || code.startsWith('-')) die('give the code: npx agentmash redeem <code>');
+  const login = readUserLogin();
+  if (!login?.token?.startsWith('amu_')) {
+    die(`this machine is not signed in. a code is redeemed as you: run npx agentmash login, then npx agentmash redeem ${code}`);
+  }
+  const server = login.url.replace(/\/+$/, '');
+  const res = await api('POST', `${server}/api/v1/promo/redeem`, { user: login.token, body: { code } });
+  if (res.ok && res.json?.ok === true && typeof res.json.message === 'string') {
+    console.log('');
+    ok(res.json.message);
+    console.log('');
+    return;
+  }
+  if (res.status === 0) die(`could not reach ${server}: ${res.text}`);
+  if (res.status === 401) die('your sign-in has ended. run npx agentmash login, then try again');
+  if (res.status === 404 && !res.json?.code) die(`${server} does not take promo codes`);
+  die(typeof res.json?.error === 'string' ? res.json.error : `${server} answered ${res.status}`);
+}
+
+/**
+ * `npx agentmash claude`: agentmash in Claude Code in one line, as `npx
+ * agentmash codex` is for Codex: sign in when this machine is not, install
+ * the plugin (Claude Code alone: the other agents are login's), check every
+ * piece, and say in the wordmark's sentence what to type next.
+ *   agentmash claude            set up, or bring up to date
+ *   agentmash claude doctor     check every piece
+ *   agentmash claude uninstall  take the plugin out; the sign-in stays, for the other agents
+ */
+async function cmdClaude(argv) {
+  const [action] = argv;
+  if (action === 'doctor') return cmdDoctor({ _: [] });
+  if (action === 'uninstall') {
+    const done = CLAUDE.disconnect(agentPlaces(), machineHookDir());
+    console.log('');
+    ok(done.status === 'removed' ? 'took agentmash out of Claude Code' : 'agentmash was not in Claude Code');
+    for (const note of done.notes ?? []) info(note);
+    for (const file of done.invalid ?? []) warn(`${file} is not valid JSON: any agentmash hooks in it stay until it is fixed`);
+    console.log(c.dim('  your sign-in stays, since your other agents may use it: npx agentmash logout ends it\n'));
+    return;
+  }
+  if (action !== undefined && action !== '--help' && action !== '-h') die(`unknown: agentmash claude ${action} — the actions are doctor and uninstall`);
+  if (action) {
+    console.log('\n  npx agentmash claude             set agentmash up in Claude Code as its plugin\n  npx agentmash claude doctor      check every piece\n  npx agentmash claude uninstall   take the plugin out\n');
+    return;
+  }
+  if (!readUserLogin()) await cmdLoginMachine({ _: [], tools: 'claude' });
+  else {
+    console.log('');
+    sayAgents(connectAgents({ only: ['claude'] }));
+  }
+  // every piece, one line each, as doctor checks them for Claude Code: the sign-in, the server, the plugin, the scripts it runs
+  const login = readUserLogin();
+  const form = pluginForm();
+  if (login) {
+    const health = await api('GET', `${login.url}/healthz`);
+    if (health.ok) ok(`signed in as ${c.cyan(login.login || '?')}, and ${login.url} answers`);
+    else bad(`signed in as ${c.cyan(login.login || '?')}, and we can't reach ${login.url} right now: your agents go on as usual, and report once it answers`);
+  }
+  if (form.plugin) ok(`the agentmash plugin ${form.version} carries Claude Code's hooks, its commands and the pane`);
+  else warn("Claude Code runs agentmash's hooks from its settings file, without the plugin's commands and pane");
+  if (!fs.existsSync(path.join(machineHookDir(), 'pre_tool_use.mjs'))) bad(`the hook scripts are not in ${shown(machineHookDir())} — run: npx agentmash login`);
+  // the room beside the sessions: on from setup, and open now when this folder's repository has a room
+  const hooks = await import(pathToFileURL(path.join(hookSourceDir(), 'lib.mjs')).href);
+  if (typeof hooks.setRoomWindowAuto === 'function') {
+    hooks.setRoomWindowAuto(true);
+    const root = findRepoRoot();
+    let room = null;
+    if (root && !isMachineConfigDir(root)) {
+      try {
+        const { resolveCoordination } = await import(pathToFileURL(path.join(hookSourceDir(), 'mcp_coordination.mjs')).href);
+        room = (await resolveCoordination(root)).room || null;
+      } catch {
+        // no room found: it opens with the first session in a connected repository
+      }
+    }
+    const opened = room ? hooks.openRoomWindow({ room, projectDir: root }) : null;
+    if (opened?.opened) ok('the room is open in a window of its own, and opens by itself as a session starts: npx agentmash room off stops that');
+    else ok('the room opens in a window of its own as a session starts: npx agentmash room off stops that');
+  }
+  const [{ wordmark }, { colorDepth }] = await Promise.all([import('./theme/wordmark.mjs'), import('./theme/theme.mjs')]);
+  console.log(`\n${wordmark({ columns: process.stdout.columns || 80, depth: colorDepth() }).join('\n')}\n`);
+  console.log(
+    form.plugin
+      ? `  agentmash ${form.version} is in Claude Code. Start claude, and type /mash to see your space.\n`
+      : '  agentmash is in Claude Code through its settings file. npx agentmash claude doctor says why the plugin could not go in.\n'
+  );
+}
+
+/**
+ * `npx agentmash watch [--demo]`: the live panel of this repository's space,
+ * made to sit beside Codex in a split terminal. --demo plays a recorded room,
+ * for a venue whose network cannot be trusted.
+ */
+async function cmdWatch(argv) {
+  const { watch, demoReader } = await import('./codex/watch.mjs');
+  const unknown = argv.find((a) => a !== '--demo');
+  if (unknown) die(`unknown option for watch: ${unknown} (npx agentmash watch [--demo])`);
+  if (argv.includes('--demo')) {
+    const demo = demoReader();
+    return watch({ read: demo.read, interval: demo.interval });
+  }
+  const root = findRepoRoot();
+  if (!root) die('We watch the space of the repository you are in, and this folder is not inside one.');
+  const server = await import(pathToFileURL(path.join(hookSourceDir(), 'mcp_server.mjs')).href);
+  try {
+    await server.watchReading(root);
+  } catch (err) {
+    // said before the screen is taken over, where the person can still read it and act
+    if (err.message === 'not_connected') die('This repository is not connected to a space yet. `npx agentmash init` connects it.');
+    die('We could not reach the agentmash server. `npx agentmash watch --demo` plays a recorded room meanwhile.');
+  }
+  return watch({ read: () => server.watchReading(root) });
+}
+
+/**
+ * `npx agentmash room`: this repository's space drawn as a room, in a window
+ * of its own: who is in which file, and the last things agentmash did (a
+ * warning before an edit and where the agent went after it, work split
+ * between agents, a collision and its end).
+ *   agentmash room          the room of the repository you are in
+ *   agentmash room --demo   a recorded room, which says so on every frame
+ *   agentmash room on       open it by itself beside each session's start (once a day a room)
+ *   agentmash room off      stop opening it by itself
+ * Setup (`npx agentmash claude`) turns the opening on. `--opened` is how the
+ * hooks start it (lib.mjs openRoomWindow).
+ */
+async function cmdRoom(argv) {
+  const [action] = argv;
+  const lib = await import(pathToFileURL(path.join(hookSourceDir(), 'lib.mjs')).href);
+  if (action === 'on' || action === 'off') {
+    lib.setRoomWindowAuto(action === 'on');
+    console.log('');
+    if (action === 'on') ok('the room opens by itself as a session starts, once a day a room: npx agentmash room off stops it');
+    else ok('the room no longer opens by itself: npx agentmash room opens it, npx agentmash room on brings it back');
+    console.log('');
+    return;
+  }
+  const unknown = argv.find((a) => a !== '--demo' && a !== '--opened');
+  if (unknown) die(`unknown: agentmash room ${unknown} (npx agentmash room [--demo | on | off])`);
+  const { run } = await import('./room/run.mjs');
+  const cabinet = `${(process.env.AGENTMASH_SERVER || readUserLogin()?.url || DEFAULT_SERVER).replace(/\/+$/, '')}/app`;
+  if (argv.includes('--demo')) {
+    const { demoReader } = await import('./room/demo.mjs');
+    const demo = demoReader();
+    return run({ read: demo.read, hold: demo.hold, cabinet, open: openBrowser });
+  }
+  const root = findRepoRoot();
+  if (!root) die('The room is the space of the repository you are in, and this folder is not inside one. `npx agentmash room --demo` plays a recorded room.');
+  const { liveReader } = await import('./room/live.mjs');
+  const live = await liveReader(root, { hookDir: hookSourceDir() });
+  try {
+    await live.read();
+  } catch (err) {
+    // said before the screen is taken over, where the person can still read it and act
+    if (err.message === 'not_connected') die('This repository is not connected to a space yet. `npx agentmash init` connects it.');
+    die('We could not reach the agentmash server. `npx agentmash room --demo` plays a recorded room meanwhile.');
+  }
+  // while it is open the hooks open no second one; closed, they leave it closed for the rest of the day (openRoomWindow)
+  const room = live.room();
+  lib.writeRoomWindow(room, { pid: process.pid, opened_at: Date.now(), closed_at: null });
+  // a window that opens by itself can be told not to, with one key
+  const keys = lib.roomWindowAuto()
+    ? [{ key: 'x', said: () => (lib.roomWindowAuto() ? 'don’t open by itself' : 'won’t open by itself'), press: () => lib.setRoomWindowAuto(false) }]
+    : [];
+  try {
+    await run({ read: live.read, cabinet, open: openBrowser, keys });
+  } finally {
+    lib.writeRoomWindow(room, { pid: null, closed_at: Date.now() });
+  }
+}
+
+/**
+ * What `agentmash codex` (codex/cli.mjs) needs from the rest of the CLI. It
+ * reuses the sign-in, the Codex connector and init as they are: Codex is a new
+ * surface on what login already does, so there is one place each of these is
+ * written and the Claude Code path cannot drift from it.
+ */
+function codexContext() {
+  const codexAgent = () => allAgents().codex;
+  const server = () => (process.env.AGENTMASH_SERVER || readUserLogin()?.url || DEFAULT_SERVER).replace(/\/+$/, '');
+  return {
+    version,
+    signedIn: () => Boolean(readUserLogin()?.token),
+    // Codex alone: someone who asked for agentmash in Codex did not ask us to touch their other agents
+    login: () => cmdLoginMachine({ _: [], tools: 'codex' }),
+    connectCodex: () => connectAgents({ only: ['codex'] }),
+    disconnectCodex: () => codexAgent().disconnect(agentPlaces(), machineHookDir()),
+    codexConnected() {
+      const seen = codexAgent().inspect(agentPlaces());
+      if (!(seen.connected && seen.mcp && !seen.missing?.length)) return false;
+      // an older login left an older server in ~/.agentmash/hooks: connected, and without the tools the
+      // commands call. The piece counts as in place only when the server there is the one this package carries.
+      return MCP_SERVER_FILES.every((file) => {
+        try {
+          return fs.readFileSync(path.join(machineHookDir(), file), 'utf8') === fs.readFileSync(path.join(hookSourceDir(), file), 'utf8');
+        } catch {
+          return false;
+        }
+      });
+    },
+    codexApproval: () => codexAgent().inspect(agentPlaces()).approval ?? null,
+    async repo() {
+      const root = findRepoRoot();
+      if (!root || isMachineConfigDir(root)) return null;
+      if (readConfig(root)?.room) return { root, connected: true };
+      // A repository with no room in its own config can still be connected: a sign-in finds its room by the
+      // git remote, which is how most people's repositories are. Asked the way the hooks ask, so we never
+      // offer to connect what already is. When the answer cannot be had, we do not offer either.
+      try {
+        const { resolveCoordination } = await import(pathToFileURL(path.join(hookSourceDir(), 'mcp_coordination.mjs')).href);
+        return { root, connected: Boolean((await resolveCoordination(root)).room) };
+      } catch {
+        return { root, connected: true };
+      }
+    },
+    init: () => cmdInit({ _: [] }),
+    // filled by the launcher's status line; a rejection there shows the version alone
+    status: () => codexStatus(),
+    async reachable() {
+      try {
+        const res = await fetch(`${server()}/api/config`, { signal: AbortSignal.timeout(4000) });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * What `agentmash wrapped` (wrapped/index.mjs) needs from the rest of the
+ * CLI: the browser opener, whether this machine is signed in, the GitHub
+ * login for the receipt, and the existing login flow, which connects the
+ * agents it found when the person says yes at the end.
+ */
+function wrappedContext() {
+  return {
+    openBrowser,
+    signedIn: () => Boolean(readUserLogin()?.token),
+    user: () => readUserLogin()?.login ?? null,
+    login: () => cmdLoginMachine({ _: [] }),
+    version,
+  };
+}
+
+/**
+ * The facts for the line under the wordmark: the space this folder reports to
+ * and who is online in it. Any failure rejects, and the launcher then says the
+ * version alone rather than guess.
+ */
+async function codexStatus() {
+  const root = findRepoRoot();
+  if (!root) return { signedIn: Boolean(readUserLogin()?.token), connected: false };
+  // the MCP server's own reading of the room, so the line and `$mash` name the same people
+  const server = await import(pathToFileURL(path.join(hookSourceDir(), 'mcp_server.mjs')).href);
+  return server.launcherFacts(root);
+}
 
 // Every way out of a command is a return, or die(), which main's caller
 // catches: the process ends when nothing is left open, with exitCode set,

@@ -108,6 +108,6 @@ export async function checkVisibility(slugs, options = {}) {
 
 /** What anyone who holds a room's key can do with it, as a clause: "anyone who reads it holds the key, and …". */
 export const KEY_OPENS =
-  'can read the file paths, branch names, change summaries and symbol names your agents report, the first ' +
-  '500 characters of each prompt and, when the room streams diffs, the changed text itself, and can write ' +
+  'can read the file paths, branch names, change summaries and symbol names your agents report, the tasks ' +
+  'they claim and, when the room streams diffs, the changed text itself, and can write ' +
   'events into the room';

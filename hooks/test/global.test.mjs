@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { buildTeamContext, githubRepoFromUrl, promptForEdit, readPrompt, readSessionCache, repoSlug } from '../lib.mjs';
 // The heads-up's helpers came later than the rest; reached this way, a lib
 // without them fails the tests that need them, not the whole file.
-import * as lib from '../lib.mjs';
+import * as lib from '../lib.mjs';
+
 import { within } from './fixtures.mjs';
 import { tempDir } from './tmp.mjs';
 
@@ -274,7 +275,7 @@ test('a signed-in machine reports a prompt to the connected room as itself, and 
     assert.equal(reported.room, REF, 'named by its ref: no room key on this machine');
     assert.equal(reported.user, USER_TOKEN);
     assert.equal(reported.body.developer, 'bob', 'the login the lookup answered');
-    assert.equal(reported.body.task_hint, 'add a login endpoint');
+    assert.equal(reported.body.task_hint, null, 'that a prompt came, never its words');
     assert.equal(reported.body.git_branch, 'feat/login');
     assert.ok(!server.requests.some((r) => r.path === '/team'), 'and asks after nobody');
 
@@ -416,9 +417,9 @@ test('a repository nobody connected holds no edit up on a lookup for ten minutes
 // room, and never again.
 
 const SHARING =
-  /^AgentMash shares this repository's work with its room: the first 500 characters of each prompt, and the names of the files and functions changed \(the changed lines too, where the room shows live diffs\), which your teammates and their agents see \(`npx agentmash status` shows what the room has\)\. AGENTMASH_HINTS=0 keeps your prompts on this machine\.$/;
+  /^AgentMash shares this repository's work with its room: the task your agent states when it claims work, and the names of the files and functions changed \(the changed lines too, where the room shows live diffs\), which your teammates and their agents see \(`npx agentmash status` shows what the room has\)\. Your prompts never reach our server\.$/;
 
-test('the first session in a room tells the person once what leaves this machine, and how to keep prompts home, and never again', async () => {
+test('the first session in a room tells the person once what leaves this machine, and that prompts never do, and never again', async () => {
   const server = await startServer({ team: { developers: [] } });
   const other = await startServer();
   const { env, project } = machine(server.port);
@@ -431,10 +432,6 @@ test('the first session in a room tells the person once what leaves this machine
       args
     );
   try {
-    // prompts kept home already: nothing to say, and nothing kept, so turning them on says it
-    const home = await start({ AGENTMASH_HINTS: '0' });
-    assert.deepEqual([home.code, home.stdout, home.stderr], [0, '', '']);
-
     // a run nobody watches (`claude -p`, the SDK, a GitHub action) says nothing, and keeps nothing as told
     for (const unwatched of ['sdk-cli', 'sdk-ts', 'sdk-py', 'claude-code-github-action']) {
       const headless = await start({ CLAUDE_CODE_ENTRYPOINT: unwatched });
@@ -610,7 +607,7 @@ test('beside a repository\'s own install, every edit names the prompt the room h
         const [asked, edited] = sent;
         assert.match(asked.prompt_id ?? '', /^p_/, what);
         assert.equal(edited.prompt_id, asked.prompt_id, `${what}: the edit names the prompt the room heard`);
-        assert.equal(edited.task_hint, hints === '1' ? 'add a login endpoint' : null, what);
+        assert.equal(edited.task_hint, null, `${what}: never the prompt's words`);
       }
     }
     assert.ok(!server.requests.some((r) => r.path === '/api/lookup'), 'the login\'s hooks step aside without a lookup');
@@ -660,7 +657,7 @@ test('beside a repository\'s own install, the login\'s session_end leaves the se
     await repo('session_end.mjs', end);
     const ended = server.requests.filter((r) => r.path === '/events' && r.body.event_type === 'session_end');
     assert.equal(ended.length, 1, 'the session ends once, from the repository\'s hook');
-    assert.equal(ended[0].body.task_hint, 'add a login endpoint', 'on the prompt it was on');
+    assert.equal(ended[0].body.task_hint, null, 'never the prompt it was on');
     assert.equal(readPrompt(sessionId).task_hint, null, 'and the repository\'s hook cleared the files after');
     assert.deepEqual(readSessionCache(sessionId), {});
   } finally {

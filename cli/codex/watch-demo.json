@@ -1,0 +1,1142 @@
+[
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": []
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "main",
+       "intent": "add rate limiting to the API and a settings page",
+       "files": []
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "main",
+       "intent": "add rate limiting to the API and a settings page",
+       "files": []
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "main",
+       "intent": "add rate limiting to the API and a settings page",
+       "files": []
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/settings",
+       "intent": "settings page",
+       "files": [
+        "src/pages/settings.tsx"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    },
+    {
+     "id": "c2",
+     "developer": "damir",
+     "paths": [
+      "src/pages/settings.tsx"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/settings",
+       "intent": "settings page",
+       "files": [
+        "src/pages/settings.tsx"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/tests",
+       "intent": "tests for the limiter",
+       "files": [
+        "test/limits.test.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    },
+    {
+     "id": 4,
+     "developer": "damir",
+     "session_id": "s1",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/limits.ts",
+     "s": "s1"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    },
+    {
+     "id": "c2",
+     "developer": "damir",
+     "paths": [
+      "src/pages/settings.tsx"
+     ]
+    },
+    {
+     "id": "c3",
+     "developer": "damir",
+     "paths": [
+      "test/limits.test.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/settings",
+       "intent": "settings page",
+       "files": [
+        "src/pages/settings.tsx"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/tests",
+       "intent": "tests for the limiter",
+       "files": [
+        "test/limits.test.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    },
+    {
+     "id": 4,
+     "developer": "damir",
+     "session_id": "s1",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/limits.ts",
+     "s": "s1"
+    },
+    {
+     "id": 5,
+     "developer": "damir",
+     "session_id": "s2",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/pages/settings.tsx",
+     "s": "s2"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    },
+    {
+     "id": "c2",
+     "developer": "damir",
+     "paths": [
+      "src/pages/settings.tsx"
+     ]
+    },
+    {
+     "id": "c3",
+     "developer": "damir",
+     "paths": [
+      "test/limits.test.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/settings",
+       "intent": "settings page",
+       "files": [
+        "src/pages/settings.tsx"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/tests",
+       "intent": "tests for the limiter",
+       "files": [
+        "test/limits.test.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    },
+    {
+     "id": 4,
+     "developer": "damir",
+     "session_id": "s1",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/limits.ts",
+     "s": "s1"
+    },
+    {
+     "id": 5,
+     "developer": "damir",
+     "session_id": "s2",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/pages/settings.tsx",
+     "s": "s2"
+    },
+    {
+     "id": 6,
+     "developer": "damir",
+     "session_id": "s3",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "test/limits.test.ts",
+     "s": "s3"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    },
+    {
+     "id": "c2",
+     "developer": "damir",
+     "paths": [
+      "src/pages/settings.tsx"
+     ]
+    },
+    {
+     "id": "c3",
+     "developer": "damir",
+     "paths": [
+      "test/limits.test.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": [
+    {
+     "file_path": "src/api/auth.ts",
+     "theirs": [
+      {
+       "developer": "alim"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/settings",
+       "intent": "settings page",
+       "files": [
+        "src/pages/settings.tsx"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/tests",
+       "intent": "tests for the limiter",
+       "files": [
+        "test/limits.test.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    },
+    {
+     "id": 4,
+     "developer": "damir",
+     "session_id": "s1",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/limits.ts",
+     "s": "s1"
+    },
+    {
+     "id": 5,
+     "developer": "damir",
+     "session_id": "s2",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/pages/settings.tsx",
+     "s": "s2"
+    },
+    {
+     "id": 6,
+     "developer": "damir",
+     "session_id": "s3",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "test/limits.test.ts",
+     "s": "s3"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    },
+    {
+     "id": "c2",
+     "developer": "damir",
+     "paths": [
+      "src/pages/settings.tsx"
+     ]
+    },
+    {
+     "id": "c3",
+     "developer": "damir",
+     "paths": [
+      "test/limits.test.ts"
+     ]
+    },
+    {
+     "id": "c4",
+     "developer": "damir",
+     "paths": [
+      "src/api/session.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ },
+ {
+  "members": {
+   "label": "acme-web",
+   "members": [
+    {
+     "login": "damir",
+     "display_name": "Damir",
+     "is_you": true,
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "mash/limits",
+       "intent": "rate limiter middleware",
+       "files": [
+        "src/api/limits.ts"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/settings",
+       "intent": "settings page",
+       "files": [
+        "src/pages/settings.tsx"
+       ]
+      },
+      {
+       "agent": "codex",
+       "branch": "mash/session",
+       "intent": "session helper beside auth.ts",
+       "files": [
+        "src/api/session.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "alim",
+     "display_name": "Alim",
+     "status": "working",
+     "sessions": [
+      {
+       "agent": "codex",
+       "branch": "feat/session-refresh",
+       "intent": "rotate refresh tokens on every use",
+       "files": [
+        "src/api/auth.ts"
+       ]
+      }
+     ]
+    },
+    {
+     "login": "dias",
+     "display_name": "Dias",
+     "status": "offline",
+     "sessions": []
+    }
+   ]
+  },
+  "activity": {
+   "label": "acme-web",
+   "you": [
+    "damir"
+   ],
+   "events": [
+    {
+     "id": 1,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "rotate refresh tokens on every use"
+    },
+    {
+     "id": 2,
+     "developer": "alim",
+     "session_id": "alim",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/auth.ts"
+    },
+    {
+     "id": 3,
+     "developer": "damir",
+     "session_id": "main",
+     "event_type": "prompt",
+     "ts": 0,
+     "task_hint": "add rate limiting to the API and a settings page",
+     "s": "main"
+    },
+    {
+     "id": 4,
+     "developer": "damir",
+     "session_id": "s1",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/limits.ts",
+     "s": "s1"
+    },
+    {
+     "id": 5,
+     "developer": "damir",
+     "session_id": "s2",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/pages/settings.tsx",
+     "s": "s2"
+    },
+    {
+     "id": 6,
+     "developer": "damir",
+     "session_id": "s3",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "test/limits.test.ts",
+     "s": "s3"
+    },
+    {
+     "id": 7,
+     "developer": "damir",
+     "session_id": "s4",
+     "event_type": "edit",
+     "ts": 0,
+     "file_path": "src/api/session.ts",
+     "s": "s4"
+    }
+   ],
+   "claims": [
+    {
+     "id": "c0",
+     "developer": "alim",
+     "paths": [
+      "src/api/auth.ts"
+     ]
+    },
+    {
+     "id": "c1",
+     "developer": "damir",
+     "paths": [
+      "src/api/limits.ts"
+     ]
+    },
+    {
+     "id": "c2",
+     "developer": "damir",
+     "paths": [
+      "src/pages/settings.tsx"
+     ]
+    },
+    {
+     "id": "c4",
+     "developer": "damir",
+     "paths": [
+      "src/api/session.ts"
+     ]
+    }
+   ]
+  },
+  "collisions": {
+   "collisions": []
+  }
+ }
+]

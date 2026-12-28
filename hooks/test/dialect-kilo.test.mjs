@@ -206,7 +206,7 @@ test("the room hears Kilo's edits, prompts and sessions as Kilo's, and a subagen
     assert.equal(summaries['kilo:Write src/new.ts'], 'wrote 2 lines, defining b');
     assert.equal(summaries['kilo:apply_patch src/models/user.ts'], '+1/-1 lines, in a patch');
     const prompts = events.filter((e) => e.event_type === 'prompt');
-    assert.deepEqual(prompts.map((e) => [e.tool, e.task_hint, e.session_id]), [['kilo', 'give the user a role', top]], 'what was typed, and nothing Kilo added');
+    assert.deepEqual(prompts.map((e) => [e.tool, e.task_hint, e.session_id]), [['kilo', null, top]], 'a prompt, never its words');
     assert.ok(edits.every((e) => e.developer === 'bob' && e.git_branch === 'feat/login'));
 
     // a session deleted ends; Kilo closing ends what is still open, the deleted one not twice

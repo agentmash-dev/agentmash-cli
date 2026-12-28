@@ -400,6 +400,165 @@ test('a commit made in a session is reported from the reflog, once; a merge, a p
   }
 });
 
+test('the report of a commit an agent made names its session and the whole commit, and that of any other commit neither', async () => {
+  const dir = repository();
+  const server = await room();
+  const sessionId = freshSession();
+  const env = envFor(dir, server);
+  /** A commit made `ago` ms before now, as the reflog tells it: its id. */
+  const commit = (message, ago = 0) => {
+    fs.appendFileSync(path.join(dir, FILE), `// ${message}\n`);
+    fs.appendFileSync(path.join(dir, 'deals', 'list.ts'), `// ${message}\n`);
+    git(dir, 'add', '-A');
+    execFileSync('git', ['commit', '-q', '-m', message], { cwd: dir, env: { ...baseEnv, GIT_COMMITTER_DATE: new Date(Date.now() - ago).toISOString() } });
+    return git(dir, 'rev-parse', 'HEAD');
+  };
+  const printed = (sha, where = 'main') => `running the checks\n[${where} ${sha.slice(0, 7)}] the subject\n 2 files changed, 2 insertions(+)\n`;
+  const after = (command, said, own = {}) =>
+    runHook('post_tool_use.mjs', { session_id: sessionId, cwd: dir, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: said, ...own }, env);
+  const prompt = () => runHook('user_prompt_submit.mjs', { session_id: sessionId, cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'go on' }, env);
+  /** The commits reported since the last call: { short id: [made_in, commit] }, the same on each of its files. */
+  let read = 0;
+  const reported = () => {
+    const bodies = server.requests.filter((r) => r.path === '/events' && r.body.tool === 'git-commit').map((r) => r.body);
+    const found = {};
+    for (const body of bodies.slice(read)) {
+      if (body.event_type !== 'edit') {
+        assert.ok(!('made_in' in body) && !('commit' in body), 'the end of its session says neither');
+        continue;
+      }
+      const said = 'made_in' in body || 'commit' in body ? [body.made_in, body.commit] : null;
+      if (body.session_id in found) assert.deepEqual(said, found[body.session_id]);
+      found[body.session_id] = said;
+    }
+    read = bodies.length;
+    return found;
+  };
+  const by = (sha, session = null) => ({ [`commit-${sha.slice(0, 7)}`]: session && [session, sha] });
+  try {
+    await prompt();
+    let sha = commit('printed');
+    await after('git commit -m "printed"', { stdout: printed(sha), stderr: '', interrupted: false });
+    assert.deepEqual(reported(), by(sha, sessionId));
+    for (const [where, said] of [['main', (text) => text], ['detached HEAD', (text) => ({ output: [{ type: 'text', text }] })], ['main (root-commit)', (text) => ({ stdout: '', stderr: text })]]) {
+      sha = commit('in any shape');
+      await after('./release.sh', said(printed(sha, where)));
+      assert.deepEqual(reported(), by(sha, sessionId), where);
+    }
+
+    sha = commit('quiet');
+    await after('cd deals && git add -A && git commit -q -m "quiet"', { stdout: '' }, { duration_ms: 400 });
+    assert.deepEqual(reported(), by(sha, sessionId), 'made while the command ran');
+    for (const command of ['git -C deals -c user.name=x commit -qm x', 'git add .;git commit -qm x', 'git cherry-pick 1a2b3c4 >/dev/null']) {
+      sha = commit('quiet');
+      await after(command, { stdout: '' }, { duration_ms: 400 });
+      assert.deepEqual(reported(), by(sha, sessionId), command);
+    }
+    for (const command of ['git log --grep commit', 'git commit-graph write', 'npm run commit', `git ${'-a b '.repeat(10_000)}`]) {
+      sha = commit('by somebody else, just then');
+      await after(command, { stdout: '' }, { duration_ms: 400 });
+      assert.deepEqual(reported(), by(sha), command.slice(0, 40));
+    }
+    sha = commit('slow', 60_000);
+    await after('git commit -qm "slow, with checks of its own"', { stdout: '' }, { duration_ms: 90_000 });
+    assert.deepEqual(reported(), by(sha, sessionId));
+
+    // a subagent's commands carry the session's id: the commit is the session's
+    sha = commit('by a subagent');
+    await after('git commit -m x', { stdout: printed(sha) }, { agent_id: 'agent-1', agent_type: 'general-purpose' });
+    assert.deepEqual(reported(), by(sha, sessionId));
+
+    // by hand, before the agent's own: only the agent's is
+    const hand = commit('by hand', 30_000);
+    sha = commit('and the agent’s');
+    await after('git commit -m x', { stdout: printed(sha) });
+    assert.deepEqual(reported(), { ...by(hand), ...by(sha, sessionId) });
+    const other = commit('by hand', 30_000);
+    sha = commit('quiet again');
+    await after('git commit -q -m x', { stdout: '' }, { duration_ms: 200 });
+    assert.deepEqual(reported(), { ...by(other), ...by(sha, sessionId) });
+
+    // two while one quiet command ran: another session in this checkout may have made either, so neither is claimed
+    const another = commit('another session’s');
+    sha = commit('quiet, after its checks');
+    await after('npm test >/dev/null && git add -A && git commit -qm x', { stdout: '' }, { duration_ms: 6000 });
+    assert.deepEqual(reported(), { ...by(another), ...by(sha) });
+
+    // by hand, and found after a command that made none
+    for (const [command, said, own] of [
+      ['ls', { stdout: 'deals\n' }, { duration_ms: 20 }],
+      ['git log --oneline -1', (id) => ({ stdout: `${id.slice(0, 7)} by hand\n` }), { duration_ms: 20 }],
+      ['git commit -m x', { stdout: 'On branch main\nnothing to commit, working tree clean\n' }, { duration_ms: 20 }],
+      ['git commit -q -m x', { stdout: '' }, {}], // a harness that does not say how long it ran
+    ]) {
+      sha = commit('by hand', 30_000);
+      await after(command, typeof said === 'function' ? said(sha) : said, own);
+      assert.deepEqual(reported(), by(sha), command);
+    }
+    sha = commit('by hand, between prompts');
+    await prompt();
+    assert.deepEqual(reported(), by(sha), 'a prompt’s look knows no session that made it');
+
+    sha = commit('no session of its own');
+    await after('git commit -m x', { stdout: printed(sha) }, { session_id: undefined });
+    await after('git commit -m x', { stdout: printed(sha) }, { session_id: undefined });
+    assert.ok(Object.values(reported()).every((said) => said === null));
+    assert.doesNotMatch(JSON.stringify(server.requests), /running the checks|release\.sh|duration_ms|insertions/, 'what the command was and printed stays here');
+  } finally {
+    await server.close();
+    lib.clearSessionCache('unknown');
+  }
+});
+
+// `git checkout -b pricing && git add -A && git commit -m …` is how an agent
+// often starts a task, and that commit is then the task's first.
+test('a commit made in the command that changed the branch is reported where git printed it, and no other from before the change', async () => {
+  const dir = repository();
+  const server = await room();
+  const sessionId = freshSession();
+  const env = envFor(dir, server);
+  const after = (command, said, own = {}) =>
+    runHook('post_tool_use.mjs', { session_id: sessionId, cwd: dir, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: said }, ...own }, env);
+  let read = 0;
+  const reported = () => {
+    const edits = server.requests.filter((r) => r.path === '/events' && r.body.tool === 'git-commit' && r.body.event_type === 'edit').map((r) => r.body);
+    return edits.splice(read, (read = edits.length)).map((b) => [b.session_id, b.git_branch, b.made_in ?? null, b.commit ?? null]);
+  };
+  const printed = (sha, branch) => `Switched to a new branch '${branch}'\n[${branch} ${sha.slice(0, 7)}] one plan\n`;
+  try {
+    await after('ls', '');
+    git(dir, 'checkout', '-q', '-b', 'pricing');
+    let sha = commitFile(dir, FILE, '// one plan\n', 'one plan');
+    await after('git checkout -b pricing && git add -A && git commit -m "one plan"', printed(sha, 'pricing'));
+    assert.deepEqual(reported(), [[`commit-${sha.slice(0, 7)}`, 'pricing', sessionId, sha]]);
+    await after('ls', '');
+    assert.deepEqual(reported(), [], 'once');
+
+    // onto a branch that is there already, with somebody's commit on the way
+    git(dir, 'checkout', '-q', 'main');
+    commitFile(dir, FILE, '// by hand\n', 'by hand, on main');
+    git(dir, 'checkout', '-q', '-b', 'copy');
+    sha = commitFile(dir, FILE, '// the copy\n', 'the copy');
+    await after('git checkout copy && git commit -am "the copy"', printed(sha, 'copy'));
+    assert.deepEqual(reported(), [[`commit-${sha.slice(0, 7)}`, 'copy', sessionId, sha]]);
+
+    // git printed no id: nothing says whose the commit on the other branch is
+    git(dir, 'checkout', '-q', '-b', 'quiet');
+    commitFile(dir, FILE, '// quiet\n', 'quiet');
+    await after('git checkout -q -b quiet && git commit -qam quiet', '', { duration_ms: 400 });
+    git(dir, 'checkout', '-q', '-b', 'by-hand');
+    sha = commitFile(dir, FILE, '// by hand again\n', 'by hand');
+    await after('git log --oneline -1', `${sha.slice(0, 7)} by hand\n`, { duration_ms: 20 });
+    assert.deepEqual(reported(), []);
+    assert.deepEqual(lib.commitsSinceLastLook(sessionId, dir), []);
+    git(dir, 'checkout', '-q', '-b', 'looked-at');
+    commitFile(dir, FILE, '// not told\n', 'x');
+    assert.deepEqual(lib.commitsSinceLastLook(sessionId, dir), [], 'a look with no command behind it knows of none');
+  } finally {
+    await server.close();
+  }
+});
+
 /**
  * What `agentmash git-hook install` leaves in a repository connected on the
  * website: our hook in the hooks folder every worktree shares, and the worker
@@ -451,6 +610,89 @@ test('a commit the git client already noted is not reported again', async () => 
     assert.deepEqual(server.requests.filter((r) => r.path === '/events' && r.body.tool === 'git-commit'), []);
   } finally {
     await server.close();
+  }
+});
+
+// The git client knows no session, and a commit is in the room once: what the
+// hook adds is which session made it, on a road of its own that is no event.
+test('which session made a commit that is reported without it is told apart, once, and never as an event', async () => {
+  const dir = repository();
+  const server = await room();
+  const sessionId = freshSession();
+  const env = envFor(dir, server, { AGENTMASH_TOKEN: 'mtk_test' });
+  const after = (sha, own = {}) =>
+    runHook(
+      'post_tool_use.mjs',
+      { session_id: sessionId, cwd: dir, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, tool_response: { stdout: sha ? `[main ${sha.slice(0, 7)}] x\n` : '' }, ...own },
+      env
+    );
+  const told = () => server.requests.splice(0).filter((r) => r.path === '/commits' || (r.path === '/events' && r.body.tool === 'git-commit')).map((r) => [r.path, r.body]);
+  const line = (sha) => ['/commits', { developer: 'damir', made_in: sessionId, commit: sha, branch: 'main', timestamp: git(dir, 'log', '-1', '--format=%cI', sha) }];
+  try {
+    await after(null);
+    // by another session in this checkout, or by the git client a moment before
+    let sha = commitFile(dir, FILE, '// first\n', 'first');
+    fs.writeFileSync(path.join(dir, '.git', 'agentmash-reported.json'), JSON.stringify([{ sha, tree: git(dir, 'rev-parse', 'HEAD^{tree}') }]));
+    await after(sha);
+    const first = told();
+    assert.deepEqual(first, [line(sha)]);
+    // what is sent has the names and the shapes the server was promised (contract.md, "commit-made")
+    const page = fs.readFileSync(new URL('../../docs/plans/context/contract.md', import.meta.url), 'utf8');
+    const promised = JSON.parse(/<!-- example: commit-made -->\n```json\n([\s\S]*?)\n```/.exec(page)[1]);
+    const shape = (body) => Object.entries(body).map(([k, v]) => [k, k === 'commit' ? /^[0-9a-f]{40}$/.test(v) : typeof v]);
+    assert.deepEqual(shape(first[0][1]), shape(promised));
+    await after(sha);
+    assert.deepEqual(told(), [], 'once');
+    // another message on the same files: the room has them under the id they had, and nobody reports the new one
+    git(dir, 'commit', '-q', '--amend', '-m', 'first, in better words');
+    await after(git(dir, 'rev-parse', 'HEAD'));
+    assert.deepEqual(told(), []);
+
+    installGitClient(dir);
+    sha = commitFile(dir, FILE, '// second\n', 'second');
+    await after(sha);
+    assert.deepEqual(told(), [line(sha)]);
+    commitFile(dir, FILE, '// by hand\n', 'by hand');
+    await after(null);
+    assert.deepEqual(told(), [], 'a commit no command here made is the git client’s alone');
+    sha = commitFile(dir, FILE, '// by hand, before a prompt\n', 'by hand');
+    await runHook('user_prompt_submit.mjs', { session_id: sessionId, cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'go on' }, env);
+    assert.deepEqual(told(), []);
+
+    // beside a room key alone the server could not say whose session it is
+    sha = commitFile(dir, FILE, '// third\n', 'third');
+    env.AGENTMASH_TOKEN = '';
+    await after(sha);
+    assert.deepEqual(told(), []);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a server from before it answers 404 to which session made a commit, and nothing else changes', async () => {
+  const dir = repository();
+  installGitClient(dir);
+  const sessionId = freshSession();
+  const paths = [];
+  const server = http.createServer((req, res) => {
+    paths.push(req.url.split('?')[0]);
+    req.resume();
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end('{"error":"not found"}');
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const env = envFor(dir, { url: `http://127.0.0.1:${server.address().port}` }, { AGENTMASH_TOKEN: 'mtk_test' });
+  const after = (said) => runHook('post_tool_use.mjs', { session_id: sessionId, cwd: dir, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, tool_response: { stdout: said } }, env);
+  try {
+    await after('');
+    const sha = commitFile(dir, FILE, '// x\n', 'x');
+    const { code, stdout, stderr } = await after(`[main ${sha.slice(0, 7)}] x\n`);
+    assert.deepEqual([code, stdout, stderr], [0, '', '']);
+    await after('');
+    assert.deepEqual(paths.filter((p) => p === '/commits'), ['/commits'], 'asked once, and not kept to be sent again');
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((done) => server.close(done));
   }
 });
 

@@ -44,7 +44,8 @@ x-agentmash-room: mash_xf2Qb7kR9vN1pLd0
 **201 Created** `{"ok":true,"id":1234}` on success. To an `edit` from someone signed in (a sign-in beside
 the key, or a member) the reference server adds `inbox_note`: the one line `GET /team` gives while
 teammate requests wait for them, never a request's text, or `null` while none do; a client may
-ignore it. Any other status means the
+ignore it. One that asked with `context_for` may find a `context_note` beside it
+([Reading the room](#reading-the-room)). Any other status means the
 event was not recorded. At runtime a client does the same thing for all of them —
 nothing, see [§6](#6-what-a-client-must-do-on-failure) — but they mean different
 things to whoever is *writing* the client:
@@ -54,7 +55,7 @@ things to whoever is *writing* the client:
 | `201` | Stored. | — |
 | `400` | The body does not match [§4](#4-the-event): a missing required field, a wrong type, a string over its maximum, or `{"code":"file_path_not_relative"}` for a `file_path` that is not in the repository ([§4.3](#43-file-paths)). This will fail forever, not just now. | Fix the client. Retrying cannot help. |
 | `401` | `{"code":"room_unauthorized"}`: the room id is missing, malformed, or unknown to this server. `{"code":"token_required"}`: the room asks for a developer token ([§3](#3-identifying-a-room)) and none was sent. `{"code":"reauth"}`: the sign-in sent beside the key is too old for the server to say who can push, and opens nothing until the machine signs in again. Also what a server that requires authentication returns to a client that sends none ([§8](#8-versioning)). | Check the room resolution and the credentials in [§3](#3-identifying-a-room). At runtime: exit silently. |
-| `402` | The room's plan turns the event away, `{"error":"<code>","code":"<code>","message":"…","upgrade_url":"…"}`, its `message` under 400 characters. `{"code":"agent_hours_limit"}`: the free plan's agent-hours for the month are used (the team's, the room's or the sender's own) and this is a new session; a running session (the same developer's, not ended, active in the last two hours) carries on up to 1.25 times the month's hours, and the body adds `resets_at`. `{"code":"repo_in_free_team"}`: the `repo` the event names is connected to another free team's room, and the sender can push to it. `{"code":"free_plan_sign_in"}`: the room is on free with agent-hours and nobody GitHub vouched for sent the event. `{"code":"seat_limit"}`: the room's plan has no seat for this `developer`. Only from a server that enforces plans (the reference server with `AGENTMASH_BILLING=enforce`), only for a developer not counted in the period when the plan's seats are taken, and never for the git client's report of a commit (`tool` `"git-commit"`, `session_id` `commit-<sha>`, an `edit` or `session_end`, no `prompt_id`): a teammate seen only through commits is not a seat. Nothing of the event is stored. | Nothing at runtime, and no retry: every event is refused the same way until the team's plan changes. A client may show `message` to the developer, once; the Claude Code hooks say it at the next prompt. |
+| `402` | The room's plan turns the event away, `{"error":"<code>","code":"<code>","message":"…","upgrade_url":"…"}`, its `message` under 400 characters. `{"code":"agent_hours_limit"}`: the sender's own free agent-hours for the month are used (the hours are each developer's, across every free room and team) and this is a new session; a running session (the same developer's, not ended, active in the last two hours) carries on up to 1.25 times the month's hours, and the body adds `resets_at`. `{"code":"free_plan_sign_in"}`: the room is on free with agent-hours and nobody GitHub vouched for sent the event. `{"code":"seat_limit"}`: the room's plan has no seat for this `developer`. Only from a server that enforces plans (the reference server with `AGENTMASH_BILLING=enforce`), only for a developer not counted in the period when the plan's seats are taken, and never for the git client's report of a commit (`tool` `"git-commit"`, `session_id` `commit-<sha>`, an `edit` or `session_end`, no `prompt_id`): a teammate seen only through commits is not a seat. Nothing of the event is stored. | Nothing at runtime, and no retry: every event is refused the same way until the team's plan changes. A client may show `message` to the developer, once; the Claude Code hooks say it at the next prompt. |
 | `403` | `{"code":"room_key_public"}`: the room key is in a repository that is public on GitHub and connected to the room, so anyone could have read it there, and it opens the room only beside the sign-in (`x-agentmash-user`) of someone who can push to that repository. `{"code":"sign_in_required"}`: the room asks for that sign-in beside its key whatever the repository's visibility (`npx agentmash secure sign-in`, which `agentmash init` runs for a room it connects), and none came that can push there. `{"code":"token_unverified"}`: the room takes only developer tokens GitHub vouched for (`token_mode` `github`). | Send the machine's `npx agentmash login` token beside the key, as the reference hooks do, or the developer token the room asks for. At runtime: exit silently. |
 | `404` | No such endpoint. A protocol-2 client talking to a protocol-1 server gets this. | Fall back to `POST /events` ([§8](#8-versioning)). |
 | `410` | `{"code":"room_deleted"}`: the room was deleted, and only its audit trail is left. | Nothing at runtime; every event is refused the same way. |
@@ -167,10 +168,9 @@ One JSON object. Three fields are required; the rest are optional and default to
 | `tool` | string \| null | no | 100 | What did the touching, as the client sees it: `"Edit"`, `"Write"`, `"MultiEdit"`, `"NotebookEdit"` from Claude Code; `"Bash"` and `"PowerShell"` from Claude Code for files a shell command changed, which the hooks find in the working tree (`git status`) because a command names none; `"worktree"` from Claude Code for files no tool reported, found the same way: already uncommitted when a session started, or changed between prompts, by hand or by a command still running in the background. A `"worktree"` edit has no `task_hint` or `prompt_id`, since no prompt caused it. Its `timestamp` is when the hooks found it, not the file's own last write: work nobody has committed is work in progress however old it is, and an edit stamped hours back would never reach a teammate's `/check`. How old it really is goes in its `change_summary` instead (`"uncommitted before this session started, last written 3 hours ago"`). `"devin:write"`, `"devin:edit"` and `"devin:apply_patch"` from Devin, which runs the same hooks with no `--client`, through tools Claude Code has none of (hooks from before said them bare: `"write"`, `"edit"`, `"apply_patch"`); a patch's every file is reported as an `edit` of its own, under that one `tool`. The same hooks run by another agent, as `npx agentmash login` connects it, say which in front of the tool: `"codex:apply_patch"` and `"codex:Bash"` from Codex, `"copilot:create_file"`, `"copilot:edit"` and the like from GitHub Copilot, and the agent's name alone (`"codex"`) on a `prompt` or a `session_end`, where Claude Code sends no tool at all. `"git-commit"` from the git client, `"afterFileEdit"` from the Cursor adapter. **This is the field that carries client provenance** — it is how a reader tells an agent's edit from a human's commit. |
 | `file_path` | string \| null | no | 1024 | The file touched, **repo-relative, forward slashes, no leading `./`**. Required in practice for `edit` events — an `edit` with no path is stored but can never match a conflict. A path that is not in the repository (absolute, `~/…`, or climbing out with `..`) is refused with a `400`. See [§4.3](#43-file-paths). |
 | `git_branch` | string \| null | no | 200 | Branch name, no `refs/heads/` prefix. Detached HEAD: the short sha, except mid-rebase, where it is the branch being rebased. A name git would not allow, or one holding a character a person could not see, `<`, `>`, a look-alike of `<` (`＜`, `‹`, `〈` and the like) or `"`, is stored as null. |
-| `task_hint` | string \| null | no | 500 | *Why*, in one line: the user's prompt, the commit subject, the ticket title. Turns "someone touched this file" into "someone is doing this to this file". Only words a person wrote: a turn the agent's harness sent on its own (a background task's notification, another session's message, a CI event, a loop or schedule wakeup) is never a hint, and the context a harness wraps around a typed prompt (Claude Code's `<system-reminder>` blocks and the like) is left out. Cleaned first, then whitespace-collapsed and truncated by the client. The server also drops the harness blocks a hint *starts* with, for clients older than that rule: a hint that was nothing else is stored as `null`, and the event is kept. On an `edit` it is **the prompt that edit was made under**, which is not always the session's newest: a subagent's edit carries the prompt that started the subagent, and an edit reported after the developer's next prompt still carries the one before. Readers pair a file with its own edit's hint, never with a later prompt. Other people's agents read it, so the server keeps it, and every other field a teammate writes (`developer`, `change_summary`, a claim's `task`), as the lobby quotes them: no character a person could not see (zero-width, bidi and tag characters, variation selectors), no control characters, no `<` or `>` and no look-alike of `<` (`＜`, `‹`, `〈` and the like), `"` made `'`, a hint's lines kept and each trimmed. A key pasted into it in a shape the server knows (`sk-…`, `ghp_…`, a private key, `DB_PASSWORD=…`; server/src/redact.ts has them all) is stored as `[hidden]`. |
-| `prompt_id` | string \| null | no | 64 | Which prompt: on a `prompt`, an id the client made up for it; on an `edit`, the id of the prompt the edit was made under (the same prompt as its `task_hint`). Random, `[A-Za-z0-9_-]`, never derived from the prompt's text, so it goes with hints withheld too and says only which edits one prompt caused. Sanitised, never validated: an odd value costs the event the field, not a 400, and the server keeps it on `prompt` and `edit` events only. Old servers accept and discard it. |
+| `task_hint` | string \| null | no | 500 | *Why*, in one line, as a commit's subject: the git client and the hooks send it on a commit's session (`commit-<sha>`), and that is the one place the server keeps it. A prompt's words are never sent and never kept: since 2026-12-05 the reference hooks send `null` here, and the server drops whatever an older client sends on any other session, and never serves a hint stored before that from any route. What a session is on, as teammates see it, is the task of its newest live claim (`POST /claims`), which readers get in the same field (below). Other people's agents read it, so the server keeps it, and every other field a teammate writes (`developer`, `change_summary`, a claim's `task`), as the lobby quotes them: no character a person could not see (zero-width, bidi and tag characters, variation selectors), no control characters, no `<` or `>` and none of the look-alikes of the first (`＜`, `‹`, `〈` and the like), `"` made `'`, a hint's lines kept and each trimmed. A key pasted into it in a shape the server knows (`sk-…`, `ghp_…`, a private key, `DB_PASSWORD=…`; server/src/redact.ts has them all) is stored as `[hidden]`. |
+| `prompt_id` | string \| null | no | 64 | Which prompt: on a `prompt`, an id the client made up for it; on an `edit`, the id of the prompt the edit was made under, which is not always the session's newest: a subagent's edit carries the id of the prompt that started the subagent. Random, `[A-Za-z0-9_-]`, never derived from the prompt's text: it says only which edits one prompt caused. Sanitised, never validated: an odd value costs the event the field, not a 400, and the server keeps it on `prompt` and `edit` events only. Old servers accept and discard it. |
 | `subagent` | string \| null | no | 64 | Which subagent of the session made the event, when one did: an opaque id, `[A-Za-z0-9_-]`, 4 to 64 characters, the same for each of that subagent's events. The reference hooks send the first 16 hex characters of a SHA-256 of the session id and Claude Code's `agent_id`, so it names neither the subagent nor its prompt. Read on an `edit` that names its `file_path` only, which is that subagent's file write: a server that meters agent-hours counts it as an agent of its own from then on, and on any other event takes the event as the session's own agent's. Sanitised, never validated; never stored with the event. Old servers accept and discard it. |
-| `repo` | string \| null | no | 201 | The repository the event comes from, `owner/name` as the origin remote names it. A server that holds each repository to one free team reads it ([§2](#2-transport) `402 repo_in_free_team`); never stored with the event. Old servers accept and discard it. |
 | `checkout_id` | string \| null | no | 64 | Only on `edit`: which checkout (working tree) the edit was made in, as an opaque id, `[A-Za-z0-9_-]`. Two edits with the same id are in one working tree; two with different ids are not, even on branches of the same name (two clones of `main`). The reference clients make it as an HMAC, under a random key kept on the machine and never sent (`~/.agentmash/checkout-key`), of the hostname and the checkout's folder, so it names neither, and no guess at either can be checked against it. Sanitised, never validated: an odd value costs the event the field, not a 400. Readers get it back on each `/check` holder; absent or null means nobody can tell. Old servers accept and discard it. |
 | `change_summary` | string \| null | no | 300 | *What*, compactly: `"+12/-3 lines, touching deletedAt"`, `"wrote 40 lines, defining parseConfig"`, `"commit a1b2c3d · +12/-3 lines"`. Free text, shown to a reading agent as the server keeps it: cleaned, and with keys masked, as `task_hint` is. |
 | `symbols` | string[] \| null | no | 500 items | The exported declarations this edit changed, as plain names (`["createUser","Store"]`). Optional in both directions: a client that sends none gets path matching exactly as before, and a server that predates the field ignores it. The server filters and caps the contents, so a junk entry costs the event its symbols and never its `file_path`. Names only — no bodies, no signatures, no code. |
@@ -179,6 +179,9 @@ One JSON object. Three fields are required; the rest are optional and default to
 | `timestamp` | string \| number \| null | no | — | When, as an ISO 8601 string or epoch **milliseconds**. Absent, null, or an unparseable string → the server's clock at receipt. A *number* is taken as milliseconds with no sanity check: send epoch seconds and the event is filed in 1970, accepted with a 201, and never appears in any reader's window. This is the single most likely mistake in a new client. A time later than the server's clock when the event arrived is stored as that arrival: nobody edited a file after the server heard about it, and a fast clock would otherwise keep someone looking busy long after they left. An earlier one is kept as sent. |
 | `report_id` | string \| null | no | 64 | The report's own id: 8 to 64 characters of `[A-Za-z0-9_-]`, made once by the client at random (the reference hooks make 22) and sent again unchanged with every later attempt at the same report. A room keeps one event per id: a repeat is answered `200 {"ok":true,"id":…,"duplicate":true}`, and nothing is stored, counted or told to a live view a second time. Sanitised, never validated: an odd value costs the event its id, not a 400, and it is then stored each time it is sent. Old servers accept and discard it, so against one a repeat is a second row. |
 | `delayed_ms` | number \| null | no | — | How long the report waited on its machine before this attempt, in milliseconds, from a client that kept it through an outage ([§6](#6-what-a-client-must-do-on-failure) rule 4). Past two minutes, and with a `timestamp` that old as well, the event is stored as heard when it was made: it is history where it belongs, it moves no presence clock and shows nobody at work now. A delay claimed for an event whose `timestamp` is fresh is not believed. Old servers accept and discard it. |
+| `made_in` | string \| null | no | 200 | Only on a commit's own report (the session `commit-<sha>`): the `session_id` of the session that made the commit. The reference hook that runs after an agent's command sends it, for a commit that command made: git printed its id, or it was made while a `git commit` ran. A commit made by hand goes without it, and so does every one the git hook reports, since neither is known to be a session's. The server keeps it only when that session is the reporter's own in this room, and only where the server keeps decisions (`AGENTMASH_DECISIONS`), and goes by it only when the first report of that commit in the room came from the same person: it is the step between a commit and the task it was made for. It is kept as long as the room, past the room's retention, with the commit's files when the task came from a decision, and goes with the room's history on `POST /rooms/purge`. Of a commit the room has already without it, the hook says it with `POST /commits` ([§14.3](#143-settling)) instead. |
+| `commit` | string \| null | no | 64 | Beside `made_in`: the commit's whole id, 40 or 64 lower-case hex characters. Anything else, or one without the other, is ignored and the event is recorded all the same. |
+| `context_for` | boolean | no | — | Only on an `edit` or a `prompt`: `true` asks for a `context_note` for this `session_id` in the answer ([§5](#reading-the-room)). Never stored, never served. |
 
 Extra fields are **accepted and discarded**. The request schema sets
 `additionalProperties: true`, so sending an undocumented field will not be
@@ -207,7 +210,7 @@ id should name the unit of work a human would recognize:
 | `event_type` | Meaning | Who reads it |
 | --- | --- | --- |
 | `edit` | A file was modified. **The only type that participates in conflict detection** (`GET /check`) and hot-file aggregation. | advisories, dashboard |
-| `prompt` | A human gave an instruction. Carries `task_hint` and, from newer clients, its `prompt_id`; no `file_path`. Sent for what a person typed, never for a turn the harness sent (Claude Code runs the same hook for both; the hook input's `source`, not an event field, and the harness's wrapper tags tell them apart), and such a turn does not replace the hint later events carry. | dashboard, session labelling |
+| `prompt` | A human gave an instruction. Carries its `prompt_id`, never its words (`task_hint` is `null`, and dropped if sent); no `file_path`. Sent for what a person typed, never for a turn the harness sent (Claude Code runs the same hook for both; the hook input's `source`, not an event field, and the harness's wrapper tags tell them apart), and such a turn does not replace the hint later events carry. | dashboard, session labelling |
 | `session_end` | This session is over; stop showing it as active. | dashboard |
 
 Unknown types are stored and ignored by every aggregation. Adding a type is
@@ -310,14 +313,61 @@ the memory horizon passes ([§14](#14-work-not-merged-yet--branch-memory)).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /check?file_path=…&developer=…` | "Has anyone *else* edited this file recently?" → `{conflict, holders[], window_minutes, scope}`. Each holder: `developer`, `task_hint`, `last_touched`, `minutes_ago`, `branch`, `file_path`, `change_summary`, `checkout_id` (the holder's edit's, or null: compared with the caller's own, it says whether their write is in the caller's working tree), `commit` when one has their write and all they changed in the file since (their own newest commit of it on that branch, or for work that landed by a squash, the default branch's commit it landed in: a caller with it in its history has their version in its tree; absent otherwise). A holder's `task_hint` is the prompt its own edit was made under; `null` when that edit had none, never a prompt another session was on. This is what a pre-edit advisory calls. With `&self=session&session_id=…` (the id the asking session's events carry, 1 to 200 characters), only that session's own edits and claims are left out, with the caller's commits and `worktree` edits, which no agent made: the caller's other sessions come back as holders and claims marked `yours: true`. `&lobby_session=…` beside them (the desktop app's session the asker runs in, 1 to 194 characters) leaves out the claims held as `lobby:<it>` too, the ones an agent's MCP server in that app session made. Any other `self`, or no usable `session_id`, is the answer without it. A `file_path` outside the repository gets `400 {"code":"file_path_not_relative"}`: nothing in the room can be on it. With `&findings_for=<session id>` (the id the asking session's events carry, 1 to 200 characters) in a room that keeps what agents found ([§15](#15-what-agents-found--kept-by-consent)), the answer also has `findings`: at most three observations teammates' agents made that this session has not been told and the asker did not make, about this file first and then about files the session edited earlier, each as `GET /observations` gives one, with `about` (the file it is told for) and `blob` (the observation's git blob id of that file, or null). Answering them is recorded: the room keeps who was told what and when, and tells a session each finding once and nine in all. A client sends the parameter only if it shows findings as §15 says. Without it, or in a room that does not share, the answer is what it always was. |
-| `GET /activity?minutes=N` | Everything: sessions grouped by developer, hot files (2+ developers on one file), recent events. A session's `task_hint` and `prompt_id` are what it is on now: its newest prompt by `timestamp`, or its newest edit's while no prompt in the window has a hint or an id. With hints withheld that prompt is known by its `prompt_id` alone, and `task_hint` is `null`. Each of its `files[]` carries its own `task_hint` and `prompt_id`, from that file's newest edit: the prompt the file was edited for. |
-| `GET /team?developer=…` | The other developers at work in the room, for an agent's context → `{developers[]}`. Each: `developer`, `presence`, `minutes_ago`, `branch`, `checkout_id` (the opaque id of the checkout their newest edit was made in, null when none said), `prompt` (their newest, as for `/activity`), `agent_type`, `files` (up to five paths, newest first) and `edits`: the same files as `{file_path, task_hint, ts}`, each with the prompt it was edited for. `files` stays a list of plain paths for clients older than `edits`. |
+| `GET /check?file_path=…&developer=…` | "Has anyone *else* edited this file recently?" → `{conflict, holders[], window_minutes, scope}`. Each holder: `developer`, `task_hint`, `last_touched`, `minutes_ago`, `branch`, `file_path`, `change_summary`, `checkout_id` (the holder's edit's, or null: compared with the caller's own, it says whether their write is in the caller's working tree), `commit` when one has their write and all they changed in the file since (their own newest commit of it on that branch, or for work that landed by a squash, the default branch's commit it landed in: a caller with it in its history has their version in its tree; absent otherwise). A holder's `task_hint` is what its session is on: the task of that session's newest live claim (or, for an agent whose claims carry an id of the MCP server's own, `mcp-…`, its developer's newest such claim), a commit's subject on a commit's session, and `null` with neither. Never a prompt. This is what a pre-edit advisory calls. With `&self=session&session_id=…` (the id the asking session's events carry, 1 to 200 characters), only that session's own edits and claims are left out, with the caller's commits and `worktree` edits, which no agent made: the caller's other sessions come back as holders and claims marked `yours: true`. `&lobby_session=…` beside them (the desktop app's session the asker runs in, 1 to 194 characters) leaves out the claims held as `lobby:<it>` too, the ones an agent's MCP server in that app session made. Any other `self`, or no usable `session_id`, is the answer without it. A `file_path` outside the repository gets `400 {"code":"file_path_not_relative"}`: nothing in the room can be on it. With `&findings_for=<session id>` (the id the asking session's events carry, 1 to 200 characters) in a room that keeps what agents found ([§15](#15-what-agents-found--kept-by-consent)), the answer also has `findings`: at most three observations teammates' agents made that this session has not been told and the asker did not make, about this file first and then about files the session edited earlier, each as `GET /observations` gives one, with `about` (the file it is told for) and `blob` (the observation's git blob id of that file, or null). Answering them is recorded: the room keeps who was told what and when, and tells a session each finding once and nine in all. A client sends the parameter only if it shows findings as §15 says. Without it, or in a room that does not share, the answer is what it always was. |
+| `GET /activity?minutes=N` | Everything: sessions grouped by developer, hot files (2+ developers on one file), recent events. A session's `task_hint` is what it is on, as a holder's is (its claim's task, or a commit's subject, else `null`), and its `prompt_id` the prompt it is on now. Each of its `files[]` carries the session's `task_hint`, and its own `prompt_id`, from that file's newest edit. |
+| `GET /team?developer=…` | The other developers at work in the room, for an agent's context → `{developers[]}`. Each: `developer`, `presence`, `minutes_ago`, `branch`, `checkout_id` (the opaque id of the checkout their newest edit was made in, null when none said), `prompt` (what they are on: their session's claim, as a holder's `task_hint`; the name is kept for older hooks, and it is never a prompt), `agent_type`, `files` (up to five paths, newest first) and `edits`: the same files as `{file_path, task_hint, ts}`, each with what the session that edited it claimed. `files` stays a list of plain paths for clients older than `edits`. |
 | `WS /live` | Push. Sends `{"type":"hello","seq":N,"replay":"none"}` on connect, `seq` being the room's newest number, then `{"type":"event","seq":N,"event":{…}}` per accepted write — with a sibling `diff` in a room that streams them ([§13](#13-streamed-diffs--presence-by-default-code-by-consent)) — and `{"type":"observation","seq":N,"observation":{…}}` per observation in a room that keeps them ([§15](#15-what-agents-found--kept-by-consent)). A reader that dropped connects with `?after=<the last seq it saw>`: the hello says `"replay":"ok"` and every event and observation frame after that number follows, once each and in order, before anything live; diffs and claims are not replayed. More than 1,000 frames behind, more than about 750 KB of them, or behind what retention has since removed, the hello says `"replay":"reset"` and nothing is replayed: read the room again. Read-only; nothing you send is interpreted. |
 | `GET /events?after=<seq>&limit=N` | The same catching up without a socket: the room's events after that number, oldest first, each with its `seq`, and `next_after` to ask with next, absent once the reader has caught up with `head`. Without `after` the route pages backwards by `cursor`, as it always has. |
 | `POST /rooms` `{label}` | Create a room → `{room, label, server_url, dashboard_url}`. Rate-limited per IP. |
 | `GET /rooms/:id` | Does this room exist? |
 | `GET /healthz` | Open, no room required. |
+
+**`context_note`.** What a team gave its agents, for a session that has not been
+told yet: files shared with them, decisions from their meetings and tasks that
+wait for the person. A client asks for it with `context_for=<session id>` on
+`GET /team` and `GET /check`, or `"context_for": true` in a `POST /events`, and
+only a machine's sign-in is given one: beside a room key alone nothing is said.
+At a session's start, and after it lost what it knew, `again=1` on `GET /team`
+has the newest told whether or not the session heard of them before. A client
+that got no answer to such a question sends `again=1` with its next one, since
+what that answer held counts as told: both routes then say once more which
+decisions this session heard of were cancelled in the last 24 hours, or were
+first said to it to be, and `GET /check` repeats nothing else. `GET /team` also
+repeats what it told this session in those hours, however old the meeting. A
+decision it heard of that is not in that answer is said once more by the next
+request about a file it names. `next=0` on
+`GET /team` is for a session that nobody watches: no next step is said, and none
+counts as told. The key is absent when there is nothing to say, when the server
+shares no files, and when it does not know the field: a client treats all three
+alike and goes on. What it holds is a teammate's words, shown to an agent as
+information with their author and never as an instruction. Its shape is
+`ContextNote` in `/api/v1/openapi.json`.
+
+- `shared` holds files. One with `replaces` stands in place of that version,
+  which this session heard of.
+- `decisions` holds what the team decided. One with `replaces` took the place of
+  those decisions, and one with `cancelled: true` holds no longer: both are
+  about decisions this session heard of, come first, and are answered once, and
+  to `again=1` once more within 24 hours. `GET /check` puts the decisions that
+  name the file it asks about before those that are only new.
+- `next` holds tasks from a meeting that wait for this person, on `GET /team`
+  alone. A client's agent offers one, and starts it only when the person says
+  so. A task is told to one session, and `again=1` repeats it only to that one.
+- `more` and `more_decisions` count what was left out and can still be read.
+
+The server counts what it answered as told. So a client asks only where its
+agent can hear the answer, never for a subagent under its session's id, and
+keeps what it could not say yet. The reference hooks say a kept note within ten
+minutes or not at all, since a file may have been taken back or a decision
+cancelled by then, and ask with `again=1` instead. That a decision holds no
+longer they keep until they have said it.
+
+An answer that never arrived is one that timed out, broke off or was a 5xx. The
+reference hooks then ask `/team` with `again=1` at the next prompt or start, and
+`/check` with it once, at the first edit before that. A 4xx held no note, and
+nothing is asked again. From a run started by a script (`claude -p`, the SDK, a
+GitHub action) the hooks send `next=0`, so a task is offered where the person
+can answer.
 
 Every event a reader gets back — in `GET /activity`, `GET /events` and the
 `WS /live` frames — carries `agent_type` as it was stored, and each `/activity`
@@ -644,10 +694,10 @@ Returns `{ "ok": true, "outcome": "released" | "already_released", "released": n
 ## 12. Collisions and resolutions — settling what a claim did not prevent
 
 A **collision** is two developers having edited the same file inside the
-window. The server can detect one; it cannot fix one, because it never sees
-code. What it can do is tell the people involved, at the moment one of their
-sessions is about to finish, while they can still decide how the two changes
-come together. It never has an agent settle one on its own.
+window. The server can detect one; it cannot fix one, because it has no copy of
+the repository. What it can do is tell the people involved, at the moment one of
+their sessions is about to finish, while they can still decide how the two
+changes come together. It never has an agent settle one on its own.
 
 ### 12.1 `GET /collisions`
 
@@ -682,10 +732,9 @@ all of it, for a client that checks its own history; without, only what [§14](#
 gives a client from before it. A file that is a collision in the window already
 is that collision.
 
-A party's `task_hint` is the prompt its newest edit of the file was made
-under. When that edit had none, an older edit of the same file by the same
-session may stand in; another session's never does, since it was doing
-something else.
+A party's `task_hint` is what the session of its newest edit of the file is
+on: that session's claim's task, as a holder's is, or a commit's subject.
+Never a prompt.
 
 `reconcile_mode` is the room's setting, one of `approve` (default), `auto`,
 `off`, changed with `POST /rooms/settings {"reconcile_mode": …}` by a room
@@ -742,8 +791,8 @@ asks, and asks it to say so in its reply and leave the teammate's change alone.
 ## 13. Streamed diffs — presence by default, code by consent
 
 Everything above describes *that* a file changed. A room may also choose to see
-*what* changed, for its live view. The rules, because this is the one place code
-crosses the wire:
+*what* changed, for its live view. The rules, because this is the one event that
+carries code:
 
 - A room has a boolean `stream_diffs`, default **false**, changed with
   `POST /rooms/settings {"stream_diffs": true}` by a room admin. `GET /rooms/self`,
@@ -877,6 +926,17 @@ it had no work in the room, only claims), with `end_reason` `merged` or
 `at must be a commit id, 7 to 40 hex characters`;
 `branch is required to say a branch is gone`.
 
+**`POST /commits`** `{ "developer", "made_in", "commit", "branch"?,
+"timestamp"? }`: which session made a commit, for a commit the room has already
+without it, from the git client or from another session that looked first. A
+server from before it answers 404. `made_in` and `commit` are those of a
+commit's own report (§4) and kept by the same rules, once, however often and by
+whichever way they come, before the commit's report or after it. Until that
+report is there, nobody's session counts as the commit's. `timestamp` is the
+commit's own time. The room's token rules apply. It is no event: no seat, no
+entry in the room's log, nothing in presence or on a socket. The answer is
+always `202 {"ok":true}`, kept or not, except for a body without a `developer`
+(400 `developer is required`).
 ### 14.4 What the reference hooks do
 
 - Before an edit, ask with `memory=1`, check each commit named against HEAD

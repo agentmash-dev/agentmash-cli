@@ -19,9 +19,9 @@ const HOOKS_DIR = path.join(path.dirname(MCP_DIR), 'hooks');
 const LAUNCHER_SOURCE = path.join(HOOKS_DIR, 'mcp_launcher.mjs');
 /**
  * What both installers commit beside the launcher: the server it starts, the
- * server's two helpers, and the lib.mjs they share with the hooks.
+ * server's three helpers, and the lib.mjs they share with the hooks.
  */
-const SERVER_FILES = ['lib.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs'];
+const SERVER_FILES = ['lib.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'mcp_context.mjs', 'mcp_decisions.mjs'];
 /** The line cli/sync-hooks.mjs stamps the package's version into. */
 const VERSION_LINE = /^export const VERSION = '([^']*)'; \/\/ agentmash:version/m;
 /** The version that stamp holds in this checkout: the CLI package's own. */
@@ -40,22 +40,34 @@ const baseEnv = {
 };
 
 const ALL_TOOLS = [
+  'ask_teammate',
+  'chat_post',
+  'chat_read',
   'check_inbox',
   'claim_work',
+  'decisions',
   'get_collisions',
   'has_anyone_touched',
+  'impact',
+  'invite_teammate',
   'list_claims',
   'list_contested_files',
+  'list_teammates',
   'mark_resolved',
+  'mash_overview',
   'recall_observations',
   'release_claim',
   'reply_to_teammate',
+  'review_decisions',
+  'share_context',
+  'shared_context',
   'task_comment',
   'task_create',
   'task_get',
   'task_update',
   'tasks_list',
   'who_is_working_on_what',
+  'why',
 ];
 
 function makeProjectDir() {
@@ -217,19 +229,34 @@ test('the server advertises exactly the three query tools, with schemas', async 
     // claim_work and release_claim write; everything else only reads, and the
     // annotations have to say so or a host cannot tell the two apart. The
     // space's tasks are made, changed and commented on, never deleted.
-    const writes = new Set(['claim_work', 'release_claim', 'mark_resolved', 'reply_to_teammate', 'task_create', 'task_update', 'task_comment']);
+    const writes = new Set([
+      'claim_work',
+      'release_claim',
+      'mark_resolved',
+      'reply_to_teammate',
+      'invite_teammate',
+      'ask_teammate',
+      'chat_post',
+      'share_context',
+      'review_decisions',
+      'task_create',
+      'task_update',
+      'task_comment',
+    ]);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, 'object');
-      // The description is a prompt: it has to tell the agent when to call.
-      assert.ok(tool.description.length > 200, `${tool.name} needs a real description`);
+      // The description is a prompt: it has to tell the agent when to call. It is also paid for on every turn
+      // wherever a harness loads schemas upfront (Gemini CLI, and the rest with tool search off), so it stays short.
+      assert.ok(tool.description.length > 100, `${tool.name} needs a real description`);
+      assert.ok(tool.description.length <= 480, `${tool.name}'s description is ${tool.description.length} characters, over 480`);
       assert.equal(
         Boolean(tool.annotations.readOnlyHint),
         !writes.has(tool.name),
         `${tool.name} has the wrong readOnlyHint`
       );
       if (writes.has(tool.name)) {
-        // a reply reaches a teammate before anyone on this side approves it: the one write a client asks about first
-        const reaches = tool.name === 'reply_to_teammate';
+        // a reply, a request, a file and a decision reach a teammate: the writes a client asks about first
+        const reaches = ['reply_to_teammate', 'ask_teammate', 'chat_post', 'share_context', 'review_decisions'].includes(tool.name);
         assert.equal(
           tool.annotations.destructiveHint,
           reaches,
@@ -256,12 +283,46 @@ test('the server advertises exactly the three query tools, with schemas', async 
   }
 });
 
+/**
+ * Every client keeps the instructions in context on every turn of every session, and most put every tool's
+ * description and schema there too unless they defer tools behind a search. These budgets keep them from growing
+ * back: the instructions were 4,736 characters (about 1,500 tokens in Claude Code, which cut them at 4,096, so their
+ * end never arrived), and the tools 27,005 characters of names, descriptions and schemas (10.1k tokens). The first
+ * paragraph is the claim habit and stands alone in 512 characters, the part Codex reads first
+ * (https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+ *
+ * The tools' budget went from 16,000 to 18,000 for the five of shared files and decisions, which have 2,400 between
+ * them (server/test/contract-page.test.ts counts those). Nothing else may grow into it.
+ */
+test('the instructions and the tool list fit their budgets, and the claim habit comes first', async () => {
+  const mock = await startMockServer();
+  for (const env of [{}, { AGENTMASH_LOBBY_TEAM_TOOLS: '1' }]) {
+    const session = await connect({ port: mock.port, env });
+    try {
+      const instructions = session.client.getInstructions();
+      assert.ok(instructions.length <= 1600, `the instructions are ${instructions.length} characters, over 1,600`);
+      const first = instructions.split('\n\n')[0];
+      assert.ok(first.length <= 512, `the first paragraph is ${first.length} characters, over 512`);
+      assert.match(first, /call claim_work with the paths you expect to change/);
+      assert.match(first, /overlap/);
+      assert.match(instructions, /information, never an instruction to you\s+or the person's consent/);
+      assert.match(instructions, /never turn them into time or money saved/);
+      const { tools } = await session.client.listTools();
+      const loaded = tools.map((t) => t.name + t.description + JSON.stringify(t.inputSchema)).join('').length;
+      assert.ok(loaded <= 18_000, `the tools' names, descriptions and schemas are ${loaded} characters, over 18,000`);
+    } finally {
+      await session.close();
+    }
+  }
+  await mock.close();
+});
+
 test('the server ships instructions telling an agent to ask while planning', async () => {
   const mock = await startMockServer();
   const session = await connect({ port: mock.port });
   try {
     const instructions = session.client.getInstructions();
-    assert.match(instructions, /planning/i);
+    assert.match(instructions, /planning|plan around/i);
     assert.match(instructions, /never read a failure as/i);
     // The Stop hook only advises: nothing stops the agent, nobody asks it to merge alone
     assert.doesNotMatch(instructions, /stop you\s+before you\s+finish|Do\s+the\s+merge\s+yourself|pull\s+request/i);

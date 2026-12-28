@@ -154,7 +154,7 @@ test('a prompt is reported as kiro\'s, and the heads-up, when there is one, goes
     const out = await hook('prompt', await payload('ide-1.0.293-prompt', m.project), m.env);
     silent(out, 'nobody at work: nothing added to the turn');
     const [asked] = (await eventsOf(server, 1, 6000)).map((r) => r.body);
-    assert.deepEqual([asked.event_type, asked.tool, asked.task_hint], ['prompt', 'kiro', 'give the user a role']);
+    assert.deepEqual([asked.event_type, asked.tool, asked.task_hint], ['prompt', 'kiro', null]);
     assert.ok(server.requests.some((r) => r.path === '/team'), 'the heads-up asked who is at work');
   } finally {
     await server.close();

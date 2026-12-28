@@ -47,9 +47,7 @@
 // observe/ledger.jsonl (observe.ledgerLine): this machine's own, sent nowhere.
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import * as observe from './observe.mjs';
 // See the note in post_tool_use.mjs: guarded access for post-v0 helpers.
 import * as lib from './lib.mjs';
@@ -77,16 +75,10 @@ const ATTEMPTS = 2; // a reply that cannot be used is asked for once more
 // two, and observing is held at the third of them in a row. A batch is given one such run a pass (workBatches).
 const MOST_TRIES = 8;
 const LOG_BYTES = 1024 * 1024;
-const OUTPUT_CHARS = 4 * 1024 * 1024; // of an observer's stdout or stderr; a reply is a few hundred
-// A lock folder with no pid in it yet is a worker between making it and
-// writing the pid, for this long; after that it is one that died there.
-const TAKING_MS = 5000;
-const POSIX = process.platform !== 'win32';
 
 let held = false; // the lock is ours
-let observer = null; // the observer's process, while one runs
+let observer = null; // the observer's run (observe.startRun), while there is one
 let observerRuns = 0; // how many times this worker has run it, or tried to
-let folder = null; // the empty folder it runs in
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const brief = (text, max = 300) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -111,81 +103,17 @@ function logLine(entry) {
 
 // ── the lock ────────────────────────────────────────────────────────────────
 
-function lockPid(dir) {
-  try {
-    const pid = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim());
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Whether `pid` is a worker that is still there. Our own pid in a lock we did
- * not make, or a process this user may not signal, is the number of a worker
- * long dead, since given to something else (the spool hook reads it the same).
+ * What a worker cannot do without: the lock and the runner, which are
+ * observe.mjs's (takeLock, startRun). An update writes these files one by
+ * one, and a hook can start this worker in the middle of it, beside an
+ * observe.mjs from before they moved there: that worker leaves at once, and
+ * the next hook starts one that has both.
  */
-function alive(pid) {
-  if (pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function lockAge(dir) {
-  try {
-    return Date.now() - fs.statSync(dir).mtimeMs;
-  } catch {
-    return Infinity;
-  }
-}
-
-/**
- * Takes the machine's lock, or returns false when a live worker has it.
- *
- * A dead worker's lock is removed and taken. Several workers can find the
- * same dead lock at once (every hook of a turn's parallel tool calls starts
- * one), so it is moved aside before it is removed: a rename is atomic, only
- * one of them gets to do it, and the rest meet the winner's new lock.
- */
-function takeLock() {
-  const { dir, lock } = observe.observePaths();
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (let tries = 0; tries < 3; tries++) {
-    try {
-      fs.mkdirSync(lock, { mode: 0o700 });
-      fs.writeFileSync(path.join(lock, 'pid'), String(process.pid), { mode: 0o600 });
-      return true;
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-    }
-    const holder = lockPid(lock);
-    if (holder ? alive(holder) : lockAge(lock) < TAKING_MS) return false;
-    const aside = `${lock}.${process.pid}`;
-    try {
-      fs.renameSync(lock, aside);
-    } catch {
-      continue; // another worker moved it first: the place is free, or theirs by now
-    }
-    if (lockPid(aside) !== holder) {
-      // not the dead lock that was looked at: a worker took the place in between, and gets it back
-      try {
-        fs.renameSync(aside, lock);
-      } catch {
-        fs.rmSync(aside, { recursive: true, force: true });
-      }
-      return false;
-    }
-    fs.rmSync(aside, { recursive: true, force: true });
-  }
-  return false;
-}
+const CAN_WORK = ['takeLock', 'holdsLock', 'releaseLock', 'startRun', 'readRun', 'usageOf'].every((name) => typeof observe[name] === 'function');
 
 /** Whether the lock still names this process. One that was cleared or taken under it is not ours to work under. */
-const holdsLock = () => lockPid(observe.observePaths().lock) === process.pid;
+const holdsLock = () => observe.holdsLock(observe.observePaths().lock);
 
 // ── syncing ─────────────────────────────────────────────────────────────────
 
@@ -299,38 +227,12 @@ async function syncIfDue() {
 
 // ── every way out ───────────────────────────────────────────────────────────
 
-/** Kills the observer and whatever it started: it runs in a process group of its own. */
-function killObserver() {
-  const proc = observer;
-  if (!proc?.pid) return;
-  try {
-    process.kill(-proc.pid, 'SIGKILL');
-  } catch {
-    // no group to signal (Windows), or it is gone already
-    try {
-      proc.kill('SIGKILL');
-    } catch {}
-  }
-}
-
-function removeFolder() {
-  const dir = folder;
-  folder = null;
-  if (!dir) return;
-  try {
-    fs.rmSync(dir, { recursive: true, force: true });
-  } catch {}
-}
-
 /** Runs as the process exits, however it does: no observer, no folder of its own and no lock are left. */
 function cleanUp() {
-  killObserver();
-  removeFolder();
+  observer?.stop();
   if (!held) return;
   held = false;
-  try {
-    if (holdsLock()) fs.rmSync(observe.observePaths().lock, { recursive: true, force: true });
-  } catch {}
+  observe.releaseLock(observe.observePaths().lock);
 }
 
 function crash(err) {
@@ -389,195 +291,19 @@ const BRIEF_ASK = { kind: 'brief', system: observe.BRIEF_PROMPT, schema: observe
 // the first pass where a repository holds more findings than one briefing can be shown (briefSession)
 const SHORT_ASK = { kind: 'short', system: observe.SHORT_PROMPT, schema: observe.SHORT_SCHEMA };
 
-function isInside(dir, parent) {
-  const rel = path.relative(parent, dir);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
-/**
- * A new empty folder for one observer run, under the system's temp folder.
- * `claude` reads the settings and the CLAUDE.md of the folder it starts in
- * and of the folders above it, so it must start where there are none: never
- * inside a repository, never under the home folder. A temp folder that is
- * (TMPDIR can point anywhere) is passed over for /tmp; null when neither will do.
- */
-function emptyFolder() {
-  let home = null;
-  try {
-    home = fs.realpathSync(os.homedir());
-  } catch {}
-  // a home that is the root of the disk (a container's) has everything under it, and means nothing here
-  if (home && home === path.parse(home).root) home = null;
-  for (const base of [os.tmpdir(), '/tmp']) {
-    try {
-      const real = fs.realpathSync(base);
-      if ((home && isInside(real, home)) || observe.findTop(real)) continue;
-      return fs.mkdtempSync(path.join(real, 'agentmash-observer-'));
-    } catch {
-      // no such folder on this machine, or not ours to write in
-    }
-  }
-  return null;
-}
-
-/**
- * Runs the observer once with `text` on its stdin. Resolves, never rejects,
- * with { code, signal, stdout, stderr, timedOut }, or { unstarted: why } when
- * there was nothing to run or it could not be started.
- */
-function runObserver(text, model, ask = OBSERVE_ASK) {
+/** Runs the observer once with `text` on its stdin. Resolves, never rejects, with what observe.startRun's `done` does. */
+async function runObserver(text, model, ask = OBSERVE_ASK) {
   observerRuns++;
-  return new Promise((resolve) => {
-    const command = observerCommand(model, ask);
-    if (!command) return resolve({ unstarted: 'AGENTMASH_OBSERVER_CMD is not a JSON array of strings' });
-    const dir = emptyFolder();
-    if (!dir) return resolve({ unstarted: 'there is no temp folder outside a repository and the home folder to run the observer in' });
-    folder = dir;
-
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    let settled = false;
-    let timer = null;
-    const settle = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      observer = null;
-      removeFolder();
-      resolve(result);
-    };
-
-    // AGENTMASH_DISABLE: the observer is a Claude Code session too, and the
-    // AgentMash hooks of the machine would report it to a room and spool it
-    // for this worker to observe. CLAUDE_PROJECT_DIR is the session's that
-    // the hook which started this worker ran in, and is none of the observer's.
-    const env = { ...process.env, AGENTMASH_DISABLE: '1' };
-    delete env.CLAUDE_PROJECT_DIR;
-    // A command named in place of `claude` (the tests') is not passed the prompt, the schema and the model as arguments: it reads them here.
-    if (process.env.AGENTMASH_OBSERVER_CMD) Object.assign(env, { AGENTMASH_OBSERVER_KIND: ask.kind, AGENTMASH_OBSERVER_MODEL: String(model ?? ''), AGENTMASH_OBSERVER_SYSTEM: ask.system, AGENTMASH_OBSERVER_SCHEMA: JSON.stringify(ask.schema) });
-
-    let proc;
-    try {
-      proc = spawn(command[0], command.slice(1), { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'], detached: POSIX, windowsHide: true });
-    } catch (err) {
-      return settle({ unstarted: `${command[0]} could not be started: ${err?.code || err?.message}` });
-    }
-    observer = proc;
-    timer = setTimeout(() => {
-      timedOut = true;
-      killObserver();
-      // killed, its pipes close and `close` follows; something it started that still
-      // holds them open must not hold this worker with it
-      timer = setTimeout(() => {
-        proc.stdout.destroy();
-        proc.stderr.destroy();
-        settle({ code: null, signal: 'SIGKILL', stdout, stderr, timedOut });
-      }, 2000);
-    }, OBSERVER_LIMIT_MS);
-
-    proc.on('error', (err) => {
-      // without a pid it never started; with one, `close` says how it ended
-      if (proc.pid === undefined) settle({ unstarted: `${command[0]} could not be started: ${err?.code || err?.message}` });
-    });
-    proc.on('close', (code, signal) => settle({ code, signal, stdout, stderr, timedOut }));
-    proc.stdout.setEncoding('utf8');
-    proc.stderr.setEncoding('utf8');
-    proc.stdout.on('data', (chunk) => {
-      if (stdout.length < OUTPUT_CHARS) stdout += chunk;
-    });
-    proc.stderr.on('data', (chunk) => {
-      if (stderr.length < OUTPUT_CHARS) stderr += chunk;
-    });
-    // an observer that exits without reading its stdin: its exit says what happened
-    proc.stdin.on('error', () => {});
-    proc.stdin.end(text);
-  });
-}
-
-// How a run that failed says the person's usage is spent: Claude Code's own
-// words ("usage limit reached") and the API's ("rate limit", rate_limit_error).
-const LIMIT_WORDS = /\b(?:usage|rate)[ _-]?limit/i;
-// And how one says that the sign-in cannot be used, which no second run mends: "Please run /login", "Invalid
-// API key", "OAuth token has expired", "authentication_error", "Your organization has disabled Claude
-// subscription access", "Credit balance is too low". A loose match on purpose. It is read only in a run that
-// failed, and a wrong yes holds observing after the first such run and not the third.
-const ACCESS_WORDS = /\/login\b|\blog(?:ged)?[ -]?in\b|\bsign(?:ed)?[ -]?in\b|\bauthenticat|\bunauthori[sz]ed\b|\bforbidden\b|\bpermission_error\b|\b(?:api key|oauth|credit balance|subscription|access|disabled)\b/i;
-// And how one says the model it was asked for is not one it can use: Claude Code's "There's an issue with the
-// selected model (…). It may not exist or you may not have access to it", the API's not_found_error for "model: …".
-// Heard only where the words name the model that was asked for: that one says "access" too, and is no sign-in's.
-const MODEL_WORDS = /\bissue with the selected model\b|\bmodel\b[^\n]{0,120}\b(?:may not exist|does not exist|not found|not available|isn't available|not supported)\b|\bnot_found_error\b/i;
-
-/**
- * What a run came to: { out } is the CLI's one JSON object (Claude Code
- * 2.1.304: is_error, result, structured_output, api_error_status,
- * total_cost_usd, usage, modelUsage), { bad: why } a reply that cannot be
- * used and is worth asking for again, { hold: why } a reason to stop asking
- * for a while: a usage or rate limit, or an observer that could not be
- * started at all. { failed: why, access, model } is a run that ended without
- * an answer: the command exited with an error, or answered with one that
- * speaks of the sign-in or of access (`access`, also a 401 or a 403) or of
- * the model it was `asked` for (`model`). That is the machine's trouble and
- * not what was asked: the caller counts it apart, and holds observing when it
- * goes on (observe.noteFailedStart).
- *
- * An error that shows the model ran is a reply, if one that cannot be used,
- * however the command exited: the run was paid tokens, or it stopped at a
- * limit of its own (`error_max_turns`). What it was asked is what failed
- * there, and not the machine.
- *
- * The limit words and the access words are looked for only in a run that
- * failed. A good reply about a repository's own rate limiter or its login
- * page says them too, and is neither.
- */
-function readRun(run, asked = null) {
-  if (run.unstarted) return { hold: run.unstarted, unstarted: true };
-  if (run.timedOut) return { bad: `no answer in ${Math.round(OBSERVER_LIMIT_MS / 100) / 10} s` };
-  let out = null;
-  try {
-    out = JSON.parse(run.stdout);
-  } catch {}
-  if (!out || typeof out !== 'object' || Array.isArray(out)) out = null;
-  const said = `${typeof out?.result === 'string' ? out.result : ''}\n${run.stderr}`;
-  const failed = run.code !== 0 || !out || out.is_error === true;
-  const status = Number(out?.api_error_status);
-  // `cli` is that object wherever there was one, for what the run cost (usageOf): a reply that cannot be used was paid for too
-  if (status === 429 || (failed && LIMIT_WORDS.test(said))) return { hold: `usage or rate limit: ${brief(said, 200)}`, cli: out };
-  if (run.code !== 0 || out?.is_error === true) {
-    // a command that exits with an error may have said why on its stdout, as text
-    const heard = out ? said : `${run.stdout.slice(0, 2000)}\n${run.stderr}`;
-    const model = typeof asked === 'string' && asked !== '' && heard.includes(asked) && MODEL_WORDS.test(heard);
-    const access = !model && (status === 401 || status === 403 || ACCESS_WORDS.test(heard));
-    const spent = usageOf(out);
-    const ran = !model && !access && out !== null && (spent.tokens_in + spent.tokens_out > 0 || /^error_max/.test(String(out.subtype ?? '')));
-    if (!ran && run.code !== 0) return { failed: `the observer exited with ${run.code ?? run.signal}: ${brief(heard, 200)}`, access, model, cli: out };
-    if (!ran && (access || model)) return { failed: `the observer answered with an error: ${brief(said, 200)}`, access, model, cli: out };
-  }
-  if (!out) return { bad: `the observer's output is not JSON: ${brief(run.stdout, 200)}` };
-  if (out.is_error === true || run.code !== 0) return { bad: `the observer answered with an error: ${brief(said, 200)}`, cli: out };
-  return { out, cli: out };
-}
-
-/**
- * What a run cost, as the CLI's reply says it: the tokens that went in and
- * came out, the ones read from and written to the prompt cache, the dollars
- * at list price (`total_cost_usd`: on a subscription nothing is charged, and
- * it is what the run would have cost), and the model that answered, by its
- * id. Zeros and null where the reply says none, as for a run that never
- * answered.
- */
-function usageOf(cli) {
-  const usage = cli?.usage && typeof cli.usage === 'object' ? cli.usage : {};
-  const models = cli?.modelUsage && typeof cli.modelUsage === 'object' ? Object.keys(cli.modelUsage) : [];
-  const count = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
-  return {
-    tokens_in: count(usage.input_tokens),
-    tokens_out: count(usage.output_tokens),
-    cache_read: count(usage.cache_read_input_tokens),
-    cache_write: count(usage.cache_creation_input_tokens),
-    cost_usd: count(cli?.total_cost_usd),
-    model: models[0] ?? null,
-  };
+  const command = observerCommand(model, ask);
+  if (!command) return { unstarted: 'AGENTMASH_OBSERVER_CMD is not a JSON array of strings' };
+  // A command named in place of `claude` (the tests') is not passed the prompt, the schema and the model as arguments: it reads them here.
+  const env = process.env.AGENTMASH_OBSERVER_CMD
+    ? { AGENTMASH_OBSERVER_KIND: ask.kind, AGENTMASH_OBSERVER_MODEL: String(model ?? ''), AGENTMASH_OBSERVER_SYSTEM: ask.system, AGENTMASH_OBSERVER_SCHEMA: JSON.stringify(ask.schema) }
+    : {};
+  observer = observe.startRun(command, text, { env, limitMs: OBSERVER_LIMIT_MS });
+  const result = await observer.done;
+  observer = null;
+  return result;
 }
 
 /** The model the observer is asked for (`--model`): observe.observerModel's, or beside an observe.mjs from before it, the config's. */
@@ -632,14 +358,14 @@ const CAN_HOLD = ['noteFailedStart', 'noteAnswered', 'batchCap'].every((name) =>
  *
  * Every run is a line of the ledger, however it ended: its kind, `session`,
  * which `attempt` at its batch or prompt it was, how it was answered, how
- * long it took, and what the CLI says it cost (usageOf). `spent` is the
+ * long it took, and what the CLI says it cost (observe.usageOf). `spent` is the
  * caller's sum for the batch or prompt, which its line in the log says.
  */
 async function observerRun(text, model, ask, { prompt = false, session = null, attempt = 1, spent = null, batch = null } = {}) {
   const began = Date.now();
   const raw = await runObserver(text, model, ask);
-  const run = readRun(raw, model);
-  const cost = usageOf(run.cli);
+  const run = observe.readRun(raw, { asked: model });
+  const cost = observe.usageOf(run.cli);
   if (spent) {
     spent.runs += 1;
     for (const field of ['tokens_in', 'tokens_out', 'cache_read', 'cache_write', 'cost_usd']) spent[field] += cost[field];
@@ -1145,7 +871,7 @@ async function handleBatch(batch) {
       refuted = CAN_REFUTE ? observe.checkRefuted(run.out.structured_output, told, { top: facts.top }) : { kept: [], dropped: [] };
       used = CAN_USE ? observe.checkUsed(run.out.structured_output, told, { top: facts.top }) : { kept: [], dropped: [] };
       // the model that answered, as the CLI names it, which is not always the name it was asked for by
-      const model = usageOf(run.out).model ?? asked;
+      const model = observe.usageOf(run.out).model ?? asked;
       const checkoutId = facts.top ? (lib.checkoutId?.(facts.top) ?? null) : null;
       for (const one of checked.kept) {
         const obs = observe.makeObservation(one, { events: batch.events, facts, model, checkoutId });
@@ -1335,8 +1061,8 @@ function spooled() {
 }
 
 async function main() {
-  if (!observe.isEnabled()) return;
-  if (!takeLock()) return;
+  if (!CAN_WORK || !observe.isEnabled()) return;
+  if (!observe.takeLock(observe.observePaths().lock)) return;
   held = true;
   await loadSync();
 

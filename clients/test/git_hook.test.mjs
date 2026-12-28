@@ -228,6 +228,7 @@ test('a real commit reports one edit event per file, plus a session_end', async 
       assert.equal(e.git_branch, 'main');
       assert.equal(e.task_hint, 'Add soft deletes to the user model', 'the commit subject is the task hint');
       assert.match(e.change_summary, /^commit [0-9a-f]{7} · \+\d+\/-\d+ lines$/);
+      assert.ok(!('made_in' in e) && !('commit' in e), 'git does not know which session committed, if any did');
       assert.match(e.session_id, /^commit-[0-9a-f]{7}$/);
       assert.ok(Date.parse(e.timestamp), 'timestamp is the commit time, parseable');
     }

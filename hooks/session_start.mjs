@@ -13,7 +13,9 @@
 // on it to type. It runs again after /clear and after a compaction, when what
 // the agent was told before is gone, so it says what it finds whether or not
 // that was said before. And it counts as the session's look at the team: the
-// first prompt neither asks again nor says it again.
+// first prompt neither asks again nor says it again. Under it, what teammates
+// shared: the newest, whether or not the session heard of them, and as it
+// resumes only what is new to it (withContextNote in lib.mjs).
 
 import {
   armExitGuard,
@@ -40,6 +42,12 @@ const CLIENT = lib.hookClient?.() ?? null;
 let exitGuard = armExitGuard();
 /** Kept between /team's own abort and the guard: the slack extendExitGuard gives a budget. */
 const ABORT_MARGIN_MS = 500;
+/**
+ * The ways a session starts with nothing of what it was told before: its
+ * agent is new, or lost it. `new` is the Copilot CLI's word. One that resumes
+ * or is forked still has it.
+ */
+const KNOWS_NOTHING = new Set(['startup', 'clear', 'compact', 'new']);
 
 async function main() {
   const parsed = parseJson(await readStdin());
@@ -54,6 +62,8 @@ async function main() {
   const sessionId = input?.session_id || 'unknown';
   const projectDir = process.env.CLAUDE_PROJECT_DIR || input?.cwd || process.cwd();
   if (!lib.resolveConfig) return;
+  // This run as withContextNote knows it (lib.mjs)
+  const hearing = { sessionId: input?.session_id, agentId: input?.agent_id, client: CLIENT, at: 'start', now: Date.now(), projectDir, global: GLOBAL };
   // Beside a repository's own install, that install's session_start speaks,
   // and keeps the session's state (resolveConfig turns this one away too).
   // One committed before prompts had ids has no session_start to speak with,
@@ -61,7 +71,10 @@ async function main() {
   // starts, and not again after a compaction (see staleInstallNote).
   if (GLOBAL && !CLIENT && lib.hasRepoInstall?.(projectDir)) {
     const stale = input?.source === 'compact' ? null : lib.staleInstallNote?.(projectDir);
-    if (stale) emitAndExit({ systemMessage: stale });
+    const own = stale ? { systemMessage: stale } : null;
+    // and what waits on this machine for the person's yes, which that install knows nothing of (offerFor in lib.mjs)
+    const said = lib.withOffer ? lib.withOffer(own, { ...hearing, offer: await lib.offerFor(hearing) }) : own;
+    if (said) emitAndExit(said);
     return;
   }
   const config = await lib.resolveConfig(projectDir, { global: GLOBAL, client: CLIENT });
@@ -84,12 +97,19 @@ async function main() {
   // as told, and the person's own first session would never say it.
   const entry = process.env.CLAUDE_CODE_ENTRYPOINT ?? '';
   const unwatched = /^sdk-/.test(entry) || entry === 'claude-code-github-action';
+
+  // The room window beside the session, as a session starts (not as one resumes, clears or compacts), where someone
+  // sees it: at most once a day per room, never twice, never again the day it was closed (openRoomWindow in lib.mjs)
+  if (!unwatched && !['resume', 'clear', 'compact'].includes(input?.source)) lib.openRoomWindow?.({ room: config.room, projectDir });
   const sharing = CLIENT || unwatched ? null : (lib.sharingNote?.(config) ?? null);
   // The room's plan, in its own one line, from the free plan's agent-hour
   // warning on (plan_note on /team): said to the person as the session
   // starts, set once /team answers. A room that sends none says nothing.
   let planNote = null;
-  const done = (payload = null) => {
+  // What teammates shared is said under whatever else is, and under that what waits on this machine for the person's yes.
+  const done = async (own = null) => {
+    const offer = await lib.offerFor?.(hearing);
+    const payload = lib.withContextNote ? lib.withContextNote(own, { ...hearing, offer }) : own;
     if (!payload && !sharing && !planNote) return;
     if (sharing) lib.noteSharingTold?.(config);
     const said = [payload?.systemMessage, sharing, planNote].filter(Boolean).join('\n');
@@ -122,7 +142,12 @@ async function main() {
     dev: config.dev,
     timeoutMs,
   };
-  const teamUrl = `${config.url}/team?developer=${encodeURIComponent(developer)}`;
+  const asksContext = lib.asksContext?.({ config, ...hearing }) === true;
+  if (asksContext) asking.note = { session: sessionId, asked: hearing.now };
+  // or was told something nobody has said since, too long ago to say it now, or in an answer that never came
+  const again = KNOWS_NOTHING.has(input?.source ?? 'startup') || lib.lateContextNote?.(hearing) ? '&again=1' : '';
+  const teamUrl =
+    `${config.url}/team?developer=${encodeURIComponent(developer)}` + (asksContext ? `&context_for=${encodeURIComponent(sessionId)}${again}${unwatched ? '&next=0' : ''}` : '');
   const branch = getGitBranch(input?.cwd || projectDir);
   // what the session has changed so far, after a compaction; empty for a
   // new session, and after /clear or on a resume too: session_end cleared
@@ -134,7 +159,14 @@ async function main() {
   // session makes is turned away the same way. Beside it, at the same time,
   // the lobby's block, where the room gives one (see lobbyContext in lib.mjs).
   const [answer, lobby] = await Promise.all([
-    lib.httpStatus ? lib.httpStatus('GET', teamUrl, asking) : null,
+    lib.httpStatus
+      ? lib.httpStatus('GET', teamUrl, asking).then((res) => {
+          // kept before the lobby is waited for: the room has it down as told
+          const said = res?.status >= 200 && res.status < 300 ? res.json : null;
+          if (asksContext) lib.keepContextNote(sessionId, said, { team: true, again: again ? hearing.now : null });
+          return res;
+        })
+      : null,
     lib.lobbyContext ? lib.lobbyContext(config, { developer, sessionId, branch, touched, timeoutMs }) : null,
   ]);
   if (answer && answer.status >= 200 && answer.status < 300 && typeof answer.json?.plan_note === 'string') {
@@ -184,7 +216,7 @@ async function main() {
   const inbox = lib.inboxNoteOf?.(team) ?? null;
   lib.writeNoteState(sessionId, { checked_at: asked, said, inbox });
   const note = [text, inbox].filter(Boolean).join('\n');
-  done(note ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: note } } : null);
+  return done(note ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: note } } : null);
 }
 
 main()

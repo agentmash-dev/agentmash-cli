@@ -1,0 +1,27 @@
+{
+  "name": "agentmash",
+  "version": "0.21.0",
+  "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+  "author": { "name": "agentmash", "url": "https://agentmash.dev" },
+  "homepage": "https://agentmash.dev",
+  "license": "MIT",
+  "keywords": ["agentmash", "team", "multiplayer", "collisions", "subagents", "orchestrate", "claims"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "agentmash",
+    "shortDescription": "See and steer your team's agents",
+    "longDescription": "agentmash tells every agent on a repo who else is touching what. These commands show your space, your teammates and their agents, and let you split work across subagents that claim their files before they start.",
+    "developerName": "agentmash",
+    "category": "Developer Tools",
+    "capabilities": ["Read", "Write"],
+    "websiteURL": "https://agentmash.dev",
+    "privacyPolicyURL": "https://agentmash.dev/privacy",
+    "termsOfServiceURL": "https://agentmash.dev/terms",
+    "defaultPrompt": [
+      "Use $mash to show who on my team is working on what right now",
+      "Use $orchestrate to add rate limiting to the API without touching files a teammate holds",
+      "Use $who to show who last changed src/api/auth.ts"
+    ],
+    "brandColor": "#2E7BFF"
+  }
+}

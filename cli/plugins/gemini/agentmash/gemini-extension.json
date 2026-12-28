@@ -1,0 +1,17 @@
+{
+  "name": "agentmash",
+  "version": "0.21.0",
+  "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": { "agentmash": { "command": "node", "args": ["${extensionPath}${/}scripts${/}agentmash.mjs", "mcp_server.mjs"] } },
+  "themes": [
+    {
+      "name": "agentmash",
+      "type": "custom",
+      "background": { "primary": "#0b0b0c" },
+      "text": { "primary": "#ffffff", "secondary": "#8b93a1", "link": "#2e7bff", "accent": "#5c9eff" },
+      "status": { "success": "#3fb950", "warning": "#f5a524", "error": "#f04438" },
+      "ui": { "comment": "#8b93a1", "symbol": "#8b93a1", "active": "#2e7bff", "focus": "#2e7bff", "gradient": ["#2e7bff", "#5c9eff"] }
+    }
+  ]
+}

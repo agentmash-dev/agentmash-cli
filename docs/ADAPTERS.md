@@ -53,11 +53,12 @@ to it.
 
 `npx agentmash login` connects every one of them it finds at **user level**, in
 each one's own settings in the home directory and never in a repository:
-**Claude Code** (`~/.claude/settings.json`), **Codex** (`~/.codex/hooks.json`: the
+**Claude Code** (the agentmash plugin, installed by Claude Code's own `claude plugin`; where
+that cannot be done, the hooks alone in `~/.claude/settings.json`), **Codex** (`~/.codex/hooks.json`: the
 Claude Code hooks with `--client codex`, the advisory before an `apply_patch` and a
 report of each file in it, read by `filesInPatch`; its MCP server as an
-`[mcp_servers.agentmash]` block in `config.toml`), **Cursor** (`~/.cursor/hooks.json`
-and `~/.cursor/mcp.json`: the adapter below with `--global`, which at that level
+`[mcp_servers.agentmash]` block in `config.toml`), **Cursor** (the agentmash plugin in
+`~/.cursor/plugins/local/agentmash`, its hooks the adapter below with `--global`, which at that level
 also advises before an edit, by refusing the first edit of a file a teammate is in,
 with the advisory as the reason, since Cursor drops a hook's `additional_context`),
 **GitHub Copilot** in VS Code and its CLI (`~/.copilot/hooks/agentmash.json`, with
@@ -68,12 +69,13 @@ connected the same way, in its own settings folder, with
 [the generic hook](#the-generic-hook-one-script-a-dialect-each) and its MCP
 server: **Amp** (`~/.config/amp`), **Cline** (`~/Documents/Cline/Hooks` and
 `~/.cline`), **Crush** (`~/.config/crush/crush.json`), **Factory Droid**
-(`~/.factory`), **Gemini CLI** (`~/.gemini/settings.json`), **goose**
+(`~/.factory`), **Gemini CLI** (the agentmash extension, or `~/.gemini/settings.json` when
+the person does not take it), **goose**
 (`~/.agents/plugins/agentmash`, a plugin folder of ours, goose's own `config.yaml`
 untouched), **Junie** (`~/.junie`), **Kilo Code** (`~/.config/kilo`), **Kiro**
 (`~/.kiro/hooks/agentmash.json` and `~/.kiro/settings/mcp.json`), **OpenCode**
 (`~/.config/opencode`), **OpenHands** (`~/.openhands`) and **Qwen Code**
-(`~/.qwen/settings.json`); **Antigravity** (`~/.gemini/config`) only when asked
+(`~/.qwen/settings.json`); **Antigravity** (the agentmash plugin, in `~/.gemini/config/plugins`) only when asked
 for by name; and **Continue** and **Zed**, which run no hooks, their MCP server
 alone. `cli/agents/<id>.mjs` is what each one writes (`cli/tools.mjs` reads them
 all), `npx agentmash tools` shows where each stands on a machine, and `npx
@@ -109,14 +111,15 @@ The documented events include `sessionStart`, `sessionEnd`, `preToolUse`,
 
 `edits` is shaped identically to Claude Code's `MultiEdit` tool input, so
 `summarizeChange()` produces the same `+12/-3 lines, touching deletedAt` with no
-new code. `beforeSubmitPrompt` carries `prompt`, which becomes the task hint.
+new code. `beforeSubmitPrompt` carries `prompt`, of which the adapter says only
+that one was given, never its words.
 `sessionEnd` carries `reason` and `duration_ms`.
 
 > Source: [Hooks | Cursor Docs](https://cursor.com/docs/hooks), corroborated by
 > [Cursor hooks.json: JSON Schema, Events & Payloads](https://ntorres.dev/blog/cursor-hooks-json-guide).
 
-**Install** — `npx agentmash login` connects Cursor at user level, in
-`~/.cursor/hooks.json` and `~/.cursor/mcp.json`. To commit the adapter into a
+**Install** — `npx agentmash login` connects Cursor at user level, with
+the agentmash plugin in `~/.cursor/plugins/local/agentmash`. To commit the adapter into a
 repository instead, put two files beside each other and add the config below.
 `agentmash init` does not install the adapter, so it is not in `.claude/agentmash/`:
 take it, and the `lib.mjs` it imports, from one version of the published package
@@ -401,8 +404,10 @@ twice, once as Claude Code's.
 
 ### Gemini CLI — refused once, in trusted folders
 
-Login adds `BeforeTool`, `AfterTool`, `BeforeAgent`, `SessionStart` and `SessionEnd`
-hooks, each named `agentmash-*`, and the MCP server to `~/.gemini/settings.json`
+Login installs the agentmash extension, once the person says to Gemini CLI that they trust
+it: `BeforeTool`, `AfterTool`, `BeforeAgent`, `SessionStart` and `SessionEnd` hooks, the MCP
+server and the commands. Without it the same hooks, each named `agentmash-*`, and the server
+go to `~/.gemini/settings.json`
 (`$GEMINI_CLI_HOME`), after the person's own, with no `trust` on the server. Read in
 its 0.62.0 source: `BeforeTool` cannot add context, and a deny reaches the model as
 "Tool execution blocked: <reason>" while the turn goes on, so the advisory is a
@@ -518,7 +523,7 @@ Two conclusions, and the second is the useful one.
 A `--lint-cmd` shim would technically work, and it is a bad idea: it occupies a
 slot a team probably wants for an actual linter, runs synchronously inside
 aider's edit loop (so a slow server costs the user real time, against the whole
-reliability contract), and gets no prompt to use as a task hint.
+reliability contract), and gets no prompt to say one was given.
 
 **But aider auto-commits by default**, so the [git client](#3-the-git-client)
 already sees aider users — and sees them *well*, because aider commits per change

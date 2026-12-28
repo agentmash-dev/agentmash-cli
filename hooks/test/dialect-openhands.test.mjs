@@ -265,7 +265,7 @@ test('the heads-up at a prompt is the additionalContext OpenHands adds to it; th
 
     const events = (await eventsOf(server, 2, 6000)).map((r) => r.body);
     const reported = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([reported.tool, reported.task_hint, reported.session_id], ['openhands', typed, s.session_id]);
+    assert.deepEqual([reported.tool, reported.task_hint, reported.session_id], ['openhands', null, s.session_id]);
     const end = events.find((e) => e.event_type === 'session_end');
     assert.deepEqual([end.tool, end.session_id], ['openhands', s.session_id]);
   } finally {

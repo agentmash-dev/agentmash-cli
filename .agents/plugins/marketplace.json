@@ -1,0 +1,12 @@
+{
+  "name": "agentmash",
+  "interface": { "displayName": "agentmash" },
+  "plugins": [
+    {
+      "name": "agentmash",
+      "source": { "source": "local", "path": "./cli/codex/marketplace/plugins/agentmash" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

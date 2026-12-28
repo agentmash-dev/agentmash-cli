@@ -1,0 +1,31 @@
+{
+  "name": "agentmash",
+  "owner": { "name": "agentmash", "url": "https://agentmash.dev" },
+  "description": "agentmash for Claude Code, and the agents that run a crew on one repository.",
+  "plugins": [
+    {
+      "name": "agentmash",
+      "displayName": "agentmash",
+      "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+      "category": "development",
+      "tags": ["team", "multiplayer", "collisions", "claims", "subagents"],
+      "source": "./cli/plugins/claude-code/marketplace/plugins/agentmash"
+    },
+    {
+      "name": "agentmash-crew",
+      "displayName": "agentmash crew",
+      "description": "22 role agents with a shared crew protocol for parallel Claude Code work on one repository.",
+      "category": "productivity",
+      "tags": ["multi-agent", "subagents", "coordination"],
+      "source": { "source": "git-subdir", "url": "https://github.com/agentmash-dev/agentmash-crew.git", "path": "plugin" }
+    },
+    {
+      "name": "agentmash-lab",
+      "displayName": "agentmash lab",
+      "description": "10 science agents run by the crew's coordinator: hypotheses with cross-field prior art, pre-registration locks, verified data, registered analyses, controls, an evidence judge, and venue agents for IEEE, ISEF, ML conferences and journals.",
+      "category": "productivity",
+      "tags": ["multi-agent", "science", "research", "reproducibility"],
+      "source": { "source": "git-subdir", "url": "https://github.com/agentmash-dev/agentmash-crew.git", "path": "lab" }
+    }
+  ]
+}

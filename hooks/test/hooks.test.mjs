@@ -61,6 +61,16 @@ function makeProjectDir() {
   return tempDir('agentmash-hooks-test-');
 }
 
+/**
+ * Each prompt the prompt hook kept on this machine, by its id: the room hears
+ * only the id (no prompt's words leave the machine), so a test that asks which
+ * prompt an edit was made under reads it here (askedFor).
+ */
+const PROMPT_TEXT = new Map();
+
+/** The words of the prompt an event was made under, as this machine kept them, or null. */
+const askedFor = (e) => PROMPT_TEXT.get(e.prompt_id) ?? null;
+
 /** Spawn a hook script exactly like Claude Code would: JSON on stdin, env, collect stdio. */
 function runHook(script, stdinPayload, env = {}, args = []) {
   return new Promise((resolve, reject) => {
@@ -74,7 +84,13 @@ function runHook(script, stdinPayload, env = {}, args = []) {
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr, elapsed: Date.now() - start }));
+    child.on('close', (code) => {
+      if (script === 'user_prompt_submit.mjs' && typeof stdinPayload?.session_id === 'string') {
+        const kept = readPrompt(stdinPayload.session_id);
+        if (kept.prompt_id && kept.task_hint) PROMPT_TEXT.set(kept.prompt_id, kept.task_hint);
+      }
+      resolve({ code, stdout, stderr, elapsed: Date.now() - start });
+    });
     child.stdin.write(typeof stdinPayload === 'string' ? stdinPayload : JSON.stringify(stdinPayload));
     child.stdin.end();
   });
@@ -218,7 +234,7 @@ test('post_tool_use reports an edit event, silently', async () => {
   }
 });
 
-test('user_prompt_submit caches the task hint and post_tool_use attaches it', async () => {
+test('user_prompt_submit keeps the prompt on this machine, and the room hears only that one came, with the edit under its id', async () => {
   const mock = await startMockServer();
   const projectDir = makeProjectDir();
   const sessionId = freshSession();
@@ -251,9 +267,15 @@ test('user_prompt_submit caches the task hint and post_tool_use attaches it', as
     assert.equal(mock.requests.length, 2, 'and nothing else: the report asks after nobody');
     const [promptEvent, editEvent] = reported.map((r) => r.body);
     assert.equal(promptEvent.event_type, 'prompt');
-    assert.equal(promptEvent.task_hint, 'Refactor the user model to support soft deletes');
+    // never the prompt's words (Damir's decision of 2026-12-05): its id, and the edit under it
+    assert.equal(promptEvent.task_hint, null);
     assert.equal(editEvent.event_type, 'edit');
-    assert.equal(editEvent.task_hint, 'Refactor the user model to support soft deletes');
+    assert.equal(editEvent.task_hint, null);
+    assert.match(promptEvent.prompt_id, /^p_/);
+    assert.equal(editEvent.prompt_id, promptEvent.prompt_id);
+    assert.ok(!JSON.stringify(mock.requests).includes('soft deletes'), 'not in any request');
+    // kept here, where the session's own hooks read it
+    assert.equal(readPrompt(sessionId).task_hint, 'Refactor the user model to support soft deletes');
   } finally {
     await mock.close();
   }
@@ -351,7 +373,7 @@ test('the changed text crosses the wire only when the room asked and this develo
 // room streams, no edit's text is lost either: Claude Code runs one edit's
 // PostToolUse alongside the next edit's PreToolUse.
 function diffEdit(projectDir, sessionId, rel, n) {
-  const tool_input = { file_path: path.join(projectDir, ...rel.split('/')), old_string: `apiKey: 'v${n}'`, new_string: `apiKey: 'v${n + 1}'` };
+  const tool_input = { file_path: path.join(projectDir, ...rel.split('/')), old_string: `label: 'v${n}'`, new_string: `label: 'v${n + 1}'` };
   return {
     pre: { session_id: sessionId, cwd: projectDir, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input },
     post: { session_id: sessionId, cwd: projectDir, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input },
@@ -374,9 +396,9 @@ test("no diff leaves the machine once the room stops streaming, inside a file's 
       return pre.stdout;
     };
     assert.match(await edit(1), /alice's agent/);
-    assert.equal(lastDiff(room).after, "apiKey: 'v2'");
+    assert.equal(lastDiff(room).after, "label: 'v2'");
     assert.equal(await edit(2), '', 'inside the minute nothing more is said');
-    assert.equal(lastDiff(room).after, "apiKey: 'v3'", 'and a room that streams still gets the text');
+    assert.equal(lastDiff(room).after, "label: 'v3'", 'and a room that streams still gets the text');
 
     // `agentmash diffs off`, then the same file again, inside the minute
     answer.stream_diffs = false;
@@ -397,7 +419,7 @@ test('no diff leaves the machine when the room does not answer /check in time', 
     const first = diffEdit(projectDir, session, 'src/config.ts', 1);
     await runHook('pre_tool_use.mjs', first.pre, hookEnv(projectDir, streaming.port));
     await runHook('post_tool_use.mjs', first.post, hookEnv(projectDir, streaming.port));
-    assert.equal(lastDiff(streaming).after, "apiKey: 'v2'");
+    assert.equal(lastDiff(streaming).after, "label: 'v2'");
 
     const env = hookEnv(projectDir, slow.port, { AGENTMASH_TIMEOUT_MS: '300' });
     const second = diffEdit(projectDir, session, 'src/config.ts', 2);
@@ -428,7 +450,7 @@ test("an edit's text still goes when the next edit's PreToolUse runs beside its 
     }
     const sent = room.requests.filter((r) => r.path === '/events').map((r) => `${r.body.file_path} ${r.body.diff?.after ?? 'no text'}`);
     const expected = [];
-    for (let n = 1; n <= 10; n++) expected.push(`src/a.ts apiKey: 'v${n * 10 + 1}'`, `${n % 2 ? 'src/b.ts' : 'src/a.ts'} apiKey: 'v${n * 10 + 6}'`);
+    for (let n = 1; n <= 10; n++) expected.push(`src/a.ts label: 'v${n * 10 + 1}'`, `${n % 2 ? 'src/b.ts' : 'src/a.ts'} label: 'v${n * 10 + 6}'`);
     assert.deepEqual(sent.sort(), expected.sort(), 'every edit carried its text while the room streamed');
 
     // an edit told yes, then the room turns streaming off before its PostToolUse:
@@ -2334,7 +2356,8 @@ test('a turn the harness sent is not a prompt: nothing is reported, and the real
     await runHook('post_tool_use.mjs', { ...editStdin(projectDir, sessionId), hook_event_name: 'PostToolUse' }, env);
     const reported = mock.requests.filter((r) => r.path === '/events').map((r) => r.body);
     assert.deepEqual(reported.map((b) => b.event_type), ['prompt', 'edit'], 'the real prompt and the edit, nothing else');
-    assert.equal(reported[1].task_hint, 'add a role column to the user model', 'the edit is still about the real prompt');
+    assert.equal(reported[1].prompt_id, reported[0].prompt_id, 'the edit is still about the real prompt, by its id');
+    assert.ok(reported.every((b) => b.task_hint === null), 'and never its words');
     assert.equal(mock.requests.filter((r) => r.path === '/team').length, 1, 'only the real prompt asked after the team');
     const wire = JSON.stringify(mock.requests);
     for (const leak of ['task-notification', 'SYSTEM NOTIFICATION', 'cross-session-message', 'ci-monitor-event', 'check the deploy']) {
@@ -2345,12 +2368,14 @@ test('a turn the harness sent is not a prompt: nothing is reported, and the real
   }
 });
 
-test('a real prompt the harness wrapped context around is reported without the wrapper', async () => {
+test('a real prompt the harness wrapped context around is kept here without the wrapper, and reported without its words', async () => {
   const mock = await startMockServer();
   const projectDir = makeProjectDir();
   const sessionId = freshSession();
   try {
     const env = hookEnv(projectDir, mock.port, { AGENTMASH_DEV: 'alice' });
+    /** What this machine keeps as the prompt the session is on, after each. */
+    const kept = [];
     for (const prompt of [
       // the desktop app's context, ahead of what was typed
       '<system-reminder>\n<recent-project-folders>C:/a, C:/b</recent-project-folders>\n</system-reminder>\n\nadd a role column to the user model',
@@ -2365,9 +2390,11 @@ test('a real prompt the harness wrapped context around is reported without the w
         env
       );
       assert.equal(result.code, 0);
+      kept.push(readPrompt(sessionId).task_hint);
     }
     const hints = mock.requests.filter((r) => r.path === '/events').map((r) => r.body.task_hint);
-    assert.deepEqual(hints, [
+    assert.deepEqual(hints, [null, null, null], 'three prompts, none with its words');
+    assert.deepEqual(kept, [
       'add a role column to the user model',
       'and bump the version while you are there',
       'skip harness blocks like <task-notification> and <system-reminder> in prompts',
@@ -2539,7 +2566,8 @@ test('a prompt submitted while PreToolUse waits on /check is not lost', async ()
 
     await runHook('post_tool_use.mjs', { ...editStdin(projectDir, sessionId, 'README.md'), hook_event_name: 'PostToolUse' }, env);
     const edit = mock.requests.find((r) => r.path === '/events' && r.body.event_type === 'edit');
-    assert.equal(edit.body.task_hint, README_PROMPT, 'the README edit is about the README prompt');
+    const readmeAsked = mock.requests.filter((r) => r.path === '/events' && r.body.event_type === 'prompt')[1];
+    assert.equal(edit.body.prompt_id, readmeAsked.body.prompt_id, 'the README edit is about the README prompt, by its id');
     const cache = readSessionCache(sessionId);
     assert.equal(cache.task_hint, README_PROMPT, 'nothing wrote the older prompt back');
     assert.ok(cache.advised?.['src/models/user.ts'], 'and the cooldown PreToolUse wrote is kept too');
@@ -2577,14 +2605,15 @@ test('a subagent\'s edits carry the prompt it was spawned under, and which promp
     const sent = mock.requests.filter((r) => r.path === '/events').map((r) => r.body);
     const prompts = sent.filter((e) => e.event_type === 'prompt');
     const edits = sent.filter((e) => e.event_type === 'edit');
-    assert.deepEqual(prompts.map((e) => e.task_hint), [ROLE_PROMPT, README_PROMPT]);
+    // two prompts, never their words: which prompt each edit was made under is said by the prompt's id below
+    assert.deepEqual(prompts.map((e) => e.task_hint), [null, null]);
     assert.deepEqual(
       edits.map((e) => [e.file_path, e.task_hint]),
       [
-        ['src/models/user.ts', ROLE_PROMPT],
-        ['src/api/users.ts', ROLE_PROMPT],
-        ['README.md', README_PROMPT],
-        ['docs/setup.md', README_PROMPT],
+        ['src/models/user.ts', null],
+        ['src/api/users.ts', null],
+        ['README.md', null],
+        ['docs/setup.md', null],
       ]
     );
     // and the id of that prompt, so the room can tell two prompts apart
@@ -2625,8 +2654,8 @@ test('a subagent\'s pin survives a hook writing back the session cache it read b
     const sent = mock.requests.filter((r) => r.path === '/events').map((r) => r.body);
     const [role] = sent.filter((e) => e.event_type === 'prompt');
     const edit = sent.find((e) => e.event_type === 'edit');
-    assert.equal(edit.task_hint, ROLE_PROMPT, 'still the prompt that started the subagent');
-    assert.equal(edit.prompt_id, role.prompt_id);
+    assert.equal(edit.prompt_id, role.prompt_id, 'still the prompt that started the subagent');
+    assert.equal(edit.task_hint, null, 'by its id, never its words');
   } finally {
     await mock.close();
   }
@@ -2671,7 +2700,7 @@ test('the team note pairs each file with the prompt it was edited for, not the t
   assert.match(quiet, /src\/models\/user\.ts, src\/api\/users\.ts/);
 });
 
-test('today\'s hooks beside a lib.mjs from before the prompt file still send each edit its prompt', async () => {
+test('today\'s hooks beside a lib.mjs from before the prompt file still report each event, without the prompt\'s words', async () => {
   const vendored = tempDir('agentmash-oldlib-');
   const oldLib = fs.readFileSync(path.join(HOOKS_DIR, 'lib.mjs'), 'utf8').split('// ── symbol extraction')[0];
   fs.writeFileSync(path.join(vendored, 'lib.mjs'), oldLib);
@@ -2713,11 +2742,11 @@ test('today\'s hooks beside a lib.mjs from before the prompt file still send eac
     assert.deepEqual(
       sent.map((e) => [e.event_type, e.task_hint, e.prompt_id ?? null]),
       [
-        ['prompt', ROLE_PROMPT, null],
-        ['edit', ROLE_PROMPT, null],
-        ['session_end', ROLE_PROMPT, null],
+        ['prompt', null, null],
+        ['edit', null, null],
+        ['session_end', null, null],
       ],
-      'the prompt still reaches every event, as it did before; there is just no id to go with it'
+      'every event still goes, never with the prompt\'s words, and with no id to go with it'
     );
   } finally {
     await mock.close();
@@ -2816,7 +2845,7 @@ test('session_end clears the session scratch file it is done with', async () => 
 
     await runHook('session_end.mjs', { session_id: sessionId, cwd: projectDir, hook_event_name: 'SessionEnd', reason: 'exit' }, env);
     const ended = mock.requests.find((r) => r.path === '/events' && r.body.event_type === 'session_end');
-    assert.equal(ended.body.task_hint, 'and tag the release', 'the hint still rides along with the end');
+    assert.equal(ended.body.task_hint, null, 'the end goes without the prompt\'s words');
     assert.ok(!fs.existsSync(cacheFile), 'and the file is gone afterwards');
     assert.deepEqual(scratch(), [], 'as is everything else the session kept: its prompt, the subagent\'s');
     assert.equal(promptForEdit(sessionId, subagent).task_hint, null);
@@ -3842,7 +3871,9 @@ test('a new prompt hook beside an old lib.mjs still exits 0 and still reports th
     assert.equal(result.code, 0, 'the prompt hook must exit 0 against an old lib.mjs');
     assert.equal(result.stderr, '', `and must not print a link error: ${result.stderr}`);
     const reported = mock.requests.find((r) => r.path === '/events');
-    assert.equal(reported.body.task_hint, 'add a role column', 'the prompt is reported as it came, as it was before');
+    // what the old lib.mjs keeps of the prompt stays on this machine: the report says only that one came
+    assert.equal(reported.body.event_type, 'prompt');
+    assert.equal(reported.body.task_hint, null, 'never its words');
   } finally {
     await mock.close();
   }
@@ -4996,7 +5027,8 @@ test('files a Bash or PowerShell command changed are reported as its edits, unde
       'newly dirty, rewritten while dirty, and new; never what .gitignore ignores'
     );
     for (const e of bash) {
-      assert.equal(e.task_hint, 'refactor the models');
+      assert.equal(askedFor(e), 'refactor the models');
+      assert.equal(e.task_hint, null, 'by its id, never its words');
       assert.equal(e.prompt_id, promptId);
       assert.equal(e.change_summary, 'changed by a Bash command');
     }
@@ -5043,7 +5075,7 @@ test('a file its own edit hook reported is not reported again by the next comman
 // the other's work in it too. /team pairs a file with its newest edit, so a
 // second report of the same change, under the other session's prompt or under
 // none, is what a teammate would be told the file is being changed for.
-const whoEdited = (a) => (e) => [e.session_id === a ? 'A' : 'B', e.tool, e.file_path, e.task_hint];
+const whoEdited = (a) => (e) => [e.session_id === a ? 'A' : 'B', e.tool, e.file_path, askedFor(e)];
 
 test('a second session in the checkout does not report the first one\'s edits again, under its own prompt', async () => {
   const mock = await startMockServer();

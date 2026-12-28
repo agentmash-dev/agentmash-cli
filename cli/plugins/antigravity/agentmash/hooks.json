@@ -1,0 +1,20 @@
+{
+  "agentmash": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "^(write_to_file|replace_file_content|multi_replace_file_content|run_command)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/agentmash.mjs agent_hook.mjs post_edit --global --client antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "node ./scripts/agentmash.mjs agent_hook.mjs prompt --global --client antigravity", "timeout": 10 }
+    ]
+  }
+}

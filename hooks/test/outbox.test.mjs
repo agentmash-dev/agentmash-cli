@@ -376,7 +376,7 @@ test('an entry holds no room key, no token and no text of the code, and its file
   }
 });
 
-test('a kept report is the report as it was sent, without its diff: no more of a prompt than that carried, and none with hints off', async () => {
+test('a kept report is the report as it was sent, without its diff and its question, and no word of a prompt', async () => {
   const room = await startRoom();
   const machineOf = checkout(room.url);
   const { env, project, home } = machineOf;
@@ -396,13 +396,15 @@ test('a kept report is the report as it was sent, without its diff: no more of a
     const kept = entriesOf(home);
     assert.deepEqual(kept.map((e) => e.body.event_type), ['prompt', 'edit', 'edit']);
     for (const entry of kept) {
-      const { diff, ...sent } = live.get(entry.report_id);
+      // context_for asks to be told something now: sent later, nobody would hear the answer
+      const { diff, context_for: asks, ...sent } = live.get(entry.report_id);
       assert.deepEqual(entry.body, sent, 'field for field what the server was sent');
       assert.equal(diff, entry.body.file_path === 'src/file-0.ts' ? DIFF : undefined);
+      assert.equal(asks, entry.body.file_path === 'src/file-0.ts' ? undefined : true, 'the hooks’ own reports ask');
     }
-    assert.equal(kept[0].body.task_hint.length, lib.PROMPT_CHARS, 'the prompt as far as a report carries it');
+    assert.equal(kept[0].body.task_hint ?? null, null, 'a report carries no prompt\'s words, so neither does the outbox');
     const text = () => filesOf(home).map((name) => fs.readFileSync(path.join(outboxOf(home), name), 'utf8')).join('\n');
-    assert.ok(text().includes('rename the planted helper') && !text().includes('the very last one'), 'and no further');
+    assert.ok(!text().includes('planted'), 'not a word of it');
     assert.ok(!text().includes('before the outage'), 'the changed text is in none of them');
 
     // with hints off the prompt stays in the session's own files, as on a live report, and out of the outbox

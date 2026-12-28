@@ -280,6 +280,53 @@ test('each event is one spool file, with its secrets masked and no file\'s text 
   assert.equal(stop.last, 'Done. The token was [hidden].');
 });
 
+// What waits for a person's yes, and what was shared with some, stands in the agent's closing words as it stood in the
+// tool's answer: review_decisions asks it to show every line.
+test('of a turn that used a tool with what is for some people, the closing message is not kept either', async () => {
+  const { env } = observing();
+  const cwd = scratchRepo();
+  const ours = (tool_name) => (s) => ({ ...sent.bash(s, cwd), tool_name, tool_input: {}, tool_response: 'i1: we drop Acme in March' });
+  const command = (text) => (s) => ({ ...sent.bash(s, cwd), tool_input: { command: text }, tool_response: { stdout: 'i1: we drop Acme in March', stderr: '' } });
+  const closing = (s) => ({ ...sent.stop(s, cwd), last_assistant_message: 'The footer is fixed. Waiting for your yes: we drop Acme in March.' });
+  const read = () => observe.takeBatch(observe.readSpool()[0].entries);
+  for (const [name, used, kept] of [
+    ['mcp__agentmash__review_decisions', ours('mcp__agentmash__review_decisions'), false],
+    ['mcp__agentmash__shared_context', ours('mcp__agentmash__shared_context'), false],
+    ['mcp__agentmash__share_context', ours('mcp__agentmash__share_context'), false],
+    ['the command for it', command('npx agentmash meetings review'), false],
+    ['and with a version, after a cd', command('cd /repo && npx -y agentmash@latest context list | head'), false],
+    ['another tool', ours('mcp__other__review'), true],
+    ['another of its commands', command('npx agentmash doctor'), true],
+  ]) {
+    const s = session();
+    await silent('observe_spool.mjs', ['prompt'], sent.prompt(s, cwd), env);
+    await silent('observe_spool.mjs', ['tool'], used(s), env);
+    await silent('observe_spool.mjs', ['tool'], sent.edit(s, cwd), env);
+    // a long turn is observed while it goes on, and no worker need live until its end
+    if (name.includes('share')) observe.dropSpooled(observe.readSpool()[0].entries);
+    await silent('observe_spool.mjs', ['stop'], closing(s), env);
+    assert.equal(spoolText().includes('Acme'), kept, name);
+    const batch = read();
+    assert.equal(batch.reason, 'stop', `${name}: the turn still ends`);
+    assert.equal(observe.renderBatch(batch.events).includes('closing message'), kept, name);
+    observe.dropSpooled(batch.entries);
+
+    // the next turn is one of its own
+    await silent('observe_spool.mjs', ['prompt'], sent.prompt(s, cwd), env);
+    await silent('observe_spool.mjs', ['tool'], sent.edit(s, cwd), env);
+    await silent('observe_spool.mjs', ['stop'], sent.stop(s, cwd), env);
+    const next = read();
+    assert.equal(next.events.at(-1).last, 'Done. The token was [hidden].', name);
+    observe.dropSpooled(next.entries);
+    assert.deepEqual(spoolFiles(), [], name);
+  }
+  // a turn that was broken off, and never came back
+  const s = session();
+  await silent('observe_spool.mjs', ['tool'], ours('mcp__agentmash__why')(s), env);
+  observe.sweepSpool(Date.now() + observe.LIMITS.spoolTtlMs + 1000);
+  assert.deepEqual(filesUnder(observe.observePaths().spool), []);
+});
+
 test('--client says which agent an event is from', async () => {
   const { env } = observing();
   const s = session();

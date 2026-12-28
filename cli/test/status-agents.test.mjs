@@ -181,7 +181,7 @@ test('login names every agent it connected in what to restart, and one that runs
     assert.match(all.stdout, /open codex, type \/hooks, and approve agentmash: Codex runs none of its hooks until you do/);
     // status says the same agents, Devin with them: it runs Claude Code's hooks, which are there
     const status = await run(['status'], m.env, checkout());
-    assert.match(status.stdout, /✓ coding agents connected: Claude Code, Codex, Cursor, GitHub Copilot and Devin\n/);
+    assert.match(status.stdout, /✓ coding agents connected: Claude Code, Codex, Cursor \(plugin\), GitHub Copilot and Devin\n/);
 
     // Claude Code left out: Devin has nothing to run, so it is not one to restart, and status says what connects it
     const skipped = machine({ with: ['codex', 'devin'], cursor: false, copilot: false });

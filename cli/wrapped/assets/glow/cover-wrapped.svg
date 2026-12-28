@@ -1,0 +1,48 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="865" height="89.4254" viewBox="0 0 865 89.4254" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="WRAPPED">
+<path d="M67.6701 89.4254H36.7798L0 0H30.5297L53.6072 61.5401L73.5596 0H103.368L123.801 59.7372L146.398 0H173.923L137.744 89.4254H109.498L87.9831 29.5681L67.6701 89.4254Z" fill="url(#paint0_linear_0_4)"/>
+<path d="M202.512 20.313V37.8616H244.941C252.994 37.8616 256.239 34.0153 256.239 29.0873V28.9671C256.239 24.2795 253.114 20.313 244.941 20.313H202.512ZM202.512 57.6938V89.4254H174.506V0H246.623C276.432 0 285.446 10.3368 285.446 23.1977V24.6401C285.446 37.501 274.749 42.3088 268.859 44.2319C277.994 46.8762 285.807 53.2466 285.807 64.7854V77.8867C285.807 85.0984 286.648 87.3821 287.49 88.8245V89.4254H259.003C258.162 88.3437 257.681 87.0215 257.681 83.7762V73.4394C257.681 62.5016 252.873 57.6938 239.051 57.6938H202.512Z" fill="url(#paint1_linear_0_4)"/>
+<path d="M364.817 52.886L347.509 19.3515L330.922 52.886H364.817ZM383.567 89.4254L375.154 73.0788H320.945L312.892 89.4254H284.406L329.6 0H365.899L413.736 89.4254H383.567Z" fill="url(#paint2_linear_0_4)"/>
+<path d="M480.919 59.617H441.856V89.4254H413.85V0H480.919C513.131 0 522.627 12.7407 522.627 29.0873V30.2893C522.627 46.2753 512.891 59.617 480.919 59.617ZM441.856 20.313V39.5443H480.438C489.213 39.5443 493.419 36.299 493.419 30.1691V29.8085C493.419 23.6785 489.453 20.313 480.438 20.313H441.856Z" fill="url(#paint3_linear_0_4)"/>
+<path d="M594.194 59.617H555.13V89.4254H527.125V0H594.194C626.406 0 635.902 12.7407 635.902 29.0873V30.2893C635.902 46.2753 626.166 59.617 594.194 59.617ZM555.13 20.313V39.5443H593.713C602.487 39.5443 606.694 36.299 606.694 30.1691V29.8085C606.694 23.6785 602.728 20.313 593.713 20.313H555.13Z" fill="url(#paint4_linear_0_4)"/>
+<path d="M640.4 0H734.633V20.313H668.045V33.5345H733.07V53.9678H668.045V68.6316H735.835V89.4254H640.4V0Z" fill="url(#paint5_linear_0_4)"/>
+<path d="M742.641 89.4254V0H801.897C853.702 0 865 22.2362 865 42.3088V45.9147C865 65.146 854.303 89.4254 802.018 89.4254H742.641ZM770.647 21.1544V67.9104H799.734C831.466 67.9104 835.672 53.9678 835.672 44.8329V44.1117C835.672 34.9769 831.946 21.1544 799.734 21.1544H770.647Z" fill="url(#paint6_linear_0_4)"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+<linearGradient id="paint2_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+<linearGradient id="paint3_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+<linearGradient id="paint4_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+<linearGradient id="paint5_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+<linearGradient id="paint6_linear_0_4" x1="434.647" y1="-32.773" x2="434.647" y2="113.465" gradientUnits="userSpaceOnUse">
+<stop stop-color="white"/>
+<stop offset="0.42" stop-color="white"/>
+<stop offset="1" stop-color="#80808A"/>
+</linearGradient>
+</defs>
+</svg>

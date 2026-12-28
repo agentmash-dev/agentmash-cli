@@ -146,7 +146,7 @@ test("at a turn's first model call the prompt is read from the transcript and re
     assert.equal((await hook('prompt', recorded('pre_invocation.unnumbered.json', m, { conversation, dir }), m.env)).stdout, NOTHING);
     await quiet(800);
     const prompts = () => server.requests.filter((r) => r.path === '/events' && r.body?.event_type === 'prompt').map((r) => r.body);
-    assert.deepEqual(prompts().map((p) => [p.tool, p.task_hint, p.session_id]), [['antigravity', 'give the user a role', conversation]]);
+    assert.deepEqual(prompts().map((p) => [p.tool, p.task_hint, p.session_id]), [['antigravity', null, conversation]]);
     assert.equal(server.requests.filter((r) => r.path === '/team').length, 1);
 
     // the next turn the person types is reported in its turn
@@ -157,7 +157,8 @@ test("at a turn's first model call the prompt is read from the transcript and re
     const next = await hook('prompt', recorded('pre_invocation.unnumbered.json', m, { conversation, dir }), m.env);
     assert.equal(next.stdout, NOTHING, 'the same teammates, said a moment ago, are not news');
     await quiet(800);
-    assert.deepEqual(prompts().map((p) => p.task_hint), ['give the user a role', 'now add a migration']);
+    // two prompts, each reported once and never with its words
+    assert.deepEqual(prompts().map((p) => p.task_hint), [null, null]);
   } finally {
     await server.close();
   }

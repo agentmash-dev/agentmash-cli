@@ -1,0 +1,4 @@
+Date,Kind,Model,Max Mode,Input (w/ Cache Write),Input (w/o Cache Write),Cache Read,Output Tokens,Total Tokens,Cost
+"2026-03-01T14:00:00.000Z","Included","claude-4.5-sonnet-thinking","No","1,200","1,000","30,000","500","31,700","0.10"
+"2026-03-01T14:10:00.000Z","Included","composer-1","No","100","100","0","50","150","0"
+"2026-03-01T15:00:00.000Z","Errored, Not Charged","gpt-5","No","0","0","0","0","0","0"

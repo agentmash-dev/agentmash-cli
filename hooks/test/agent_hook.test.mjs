@@ -267,7 +267,8 @@ test('reports go to the background at once and reach the room as the agent: an e
       ['acme:Edit', 'src/models/user.ts', '+2/-1 lines', 'bob', 'feat/login']
     );
     const asked = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([asked.tool, asked.task_hint], ['acme', 'give the user a role']);
+    // that a prompt came, never its words (hooks/user_prompt_submit.mjs)
+    assert.deepEqual([asked.tool, asked.task_hint], ['acme', null]);
     const ended = events.find((e) => e.event_type === 'session_end');
     assert.deepEqual([ended.tool, ended.end_reason], ['acme', 'exit']);
 

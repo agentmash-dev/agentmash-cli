@@ -190,6 +190,58 @@ function strictOutcome(advice, sessionId, file, taskHint) {
   };
 }
 
+// ── what the room is told of a warning ──
+//
+// The levels a warning report says, loudest first, and a claim note's: server/src/impact-contract.ts's
+// WARNING_LEVELS and CLAIM_NOTE_LEVEL, copied (this file is plain .mjs) and held to them by
+// server/test/impact.test.ts.
+const WARNING_REPORT_LEVELS = ['active', 'stale', 'parallel', 'recent', 'nearby'];
+const CLAIM_NOTE_LEVEL = 'claimed';
+
+/** The level a warning report says for an advised file: its loudest warning, else claimed for a claim note alone, else none. */
+function reportedLevel(advised) {
+  const levels = [advised.advice?.level, advised.memoryAdvice?.level].filter((l) => WARNING_REPORT_LEVELS.includes(l));
+  if (levels.length) return WARNING_REPORT_LEVELS.find((l) => levels.includes(l));
+  return advised.claimAdvice ? CLAIM_NOTE_LEVEL : null;
+}
+
+/**
+ * Tells the room each warning this agent is shown before an edit, and each claim note, so what it does next can be
+ * counted (impact: steered away or went ahead, and edits routed around a claim): the file, the level, strict mode
+ * and whether an acknowledgment let the edit through, the session and its subagent, and the time. Never the advice's
+ * words or a prompt. Never sent from here: each is written straight to the outbox (lib.keepEvent) and goes with the
+ * next report of this machine's that reaches the room, usually the edit's own a moment later, or with the observe
+ * worker's round. A request sent from here would keep this process alive until the room answered, and Claude Code
+ * waits for the process before it makes the edit, so the edit would pay a round trip for it, or the exit guard's
+ * time on a room that does not answer; kept, it pays one small file write. Only to a server whose /check answer said
+ * warnings: true, which it says only where it counts impact (AGENTMASH_IMPACT stub or live): a server from before
+ * warning reports, or one that counts nothing, would keep an unknown event_type as an agent's work, which the
+ * privacy policy says it never does with a warning. A lib.mjs without keepEvent reports none.
+ */
+function reportWarnings(config, { shown, checked, results, developer, sessionId, agentId, projectDir, strict, acknowledged = false }) {
+  if (typeof lib.keepEvent !== 'function') return;
+  const subagent = lib.subagentRef?.(sessionId, agentId) ?? null;
+  for (const a of shown) {
+    if (results[checked.findIndex((t) => t.rel === a.file)]?.warnings !== true) continue;
+    const level = reportedLevel(a);
+    if (!level) continue;
+    const body = {
+      developer,
+      session_id: sessionId,
+      event_type: 'warning',
+      file_path: a.file,
+      warning_level: level,
+      strict,
+      acknowledged: strict && acknowledged && level !== CLAIM_NOTE_LEVEL,
+      timestamp: new Date().toISOString(),
+      ...(subagent ? { subagent } : {}),
+      // where this install's reports come from, as whoever installed it said (lib.reportSurface)
+      ...(lib.reportSurface?.(config) ? { surface: lib.reportSurface(config) } : {}),
+    };
+    lib.keepEvent(config, body, { hook: 'pre_tool_use', project: projectDir });
+  }
+}
+
 /** At most this many files of one patch are asked about: each is a request, all at once. */
 const MAX_FILES_CHECKED = 8;
 
@@ -431,6 +483,16 @@ async function withFindingsNote(payload, found, { file, targets, sessionId, dead
   }
 }
 
+// ── what teammates shared ──
+//
+// Files and decisions this session has not heard of (withContextNote in
+// lib.mjs): kept by an earlier hook, or told by this run's first /check. Said
+// last, after anything else this hook says, before a command as before an
+// edit, and never as a reason to stop either.
+
+/** This run as withContextNote knows it, once it is known to be the hook that speaks for the session; null until then. */
+let hearing = null;
+
 /**
  * Claude Code's and the Copilot CLI's shells: they change files without naming
  * them in a field. PowerShell is Claude Code's tool on Windows, and powershell
@@ -454,9 +516,10 @@ const SHELL_TOOLS = new Map([
  * `blind`, a file git gave no answer about, asked about by its name alone
  * (see gitIgnoreAnswers in lib.mjs); `breaker`, this run's look at the
  * server's health, told whether the request got a reply (lib.checkBreaker),
- * or null beside a lib.mjs from before it.
+ * or null beside a lib.mjs from before it; `context`, whether this is the
+ * request that asks what teammates shared (lib.asksContext).
  */
-function checkFile(config, developer, file, abs, top, edit = null, source = null, session = null, findings = false, blind = false, breaker = null) {
+function checkFile(config, developer, file, abs, top, edit = null, source = null, session = null, findings = false, blind = false, breaker = null, context = false) {
   // What this file is bound to — its imports and its own exports — and, apart,
   // what it imports, by the names the files it imports from give them (see
   // bindingsForFile). The server matches the first against teammates' edits of
@@ -506,8 +569,9 @@ function checkFile(config, developer, file, abs, top, edit = null, source = null
         '&memory=1'
       : '') +
     own +
-    hears;
-  const options = { room: config.room, token: config.token, user: config.user, dev: config.dev, timeoutMs: config.advisoryTimeoutMs };
+    hears +
+    (context ? `&context_for=${encodeURIComponent(session)}${context.again ? '&again=1' : ''}` : '');
+  const options = { room: config.room, token: config.token, user: config.user, dev: config.dev, timeoutMs: config.advisoryTimeoutMs, note: context ? { session } : null };
   if (!breaker || typeof lib.request !== 'function') return httpJson('GET', url, options);
   // httpJson's null is a timeout, a refusal and a 500 alike. The breaker goes
   // by which it was, so the request is made the way httpJson makes it and
@@ -616,15 +680,21 @@ async function main() {
     : lib.editedFiles
       ? lib.editedFiles(input?.tool_name, toolInput)
       : [toolInput?.file_path || toolInput?.notebook_path].filter(Boolean);
+  // Beside a repository's own install, that install's hooks own the session's
+  // files, pins included (see user_prompt_submit.mjs), and resolveConfig turns
+  // this one away anyway.
+  if (GLOBAL && !CLIENT && lib.hasRepoInstall?.(projectDir)) return null;
+  // From here on, what is kept for the session is said whatever this returns:
+  // a command that writes nothing, a file outside the repository, one asked
+  // about a minute ago. Devin runs these hooks as Claude Code does and is
+  // known by its edit tools' names; it does not say it hands on what is said here.
+  const devin = String(lib.clientTool?.(CLIENT, input?.tool_name, parsed) ?? '').startsWith('devin:');
+  hearing = { sessionId: input?.session_id, agentId: input?.agent_id, client: CLIENT, at: devin ? null : 'edit', projectDir, global: GLOBAL };
   if (named.length === 0) return null;
 
   const sessionId = input?.session_id || 'unknown';
   // the id this session's edits are reported with, when it has one of its own (see checkFile)
   const ownSession = typeof input?.session_id === 'string' && input.session_id ? input.session_id : null;
-  // Beside a repository's own install, that install's hooks own the session's
-  // files, pins included (see user_prompt_submit.mjs), and resolveConfig turns
-  // this one away anyway.
-  if (GLOBAL && !CLIENT && lib.hasRepoInstall?.(projectDir)) return null;
 
   // A subagent reaching for its first file is, as near as this hook can tell,
   // still on the prompt that started it. Pinned now, before anything here
@@ -733,12 +803,20 @@ async function main() {
   // asClaudeEdit). A patch's several files are asked about whole.
   const edit = named.length === 1 ? (lib.asClaudeEdit?.(input?.tool_name, toolInput) ?? { tool: input?.tool_name, input: toolInput }) : null;
   breaker?.asking();
+  // and, once, what holds no longer again, where an answer that may have said so never came (unheardAnswer in lib.mjs)
+  const asksContext = lib.asksContext?.({ config, ...hearing }) === true ? { again: lib.unheardAnswer(ownSession) } : null;
   const results = await Promise.all(
     checked.map((t, i) => {
       const abs = path.join(t.top, t.rel);
       const source = t.blind ? null : (lib.newFileSource?.(abs, input?.tool_name, toolInput, { client: CLIENT, cwd: input?.cwd || projectDir, shell }) ?? null);
-      // the first file's request is the one that asks for findings (see toldFindings)
-      return checkFile(config, developer, t.rel, abs, t.top, t.blind ? null : edit, source, ownSession, i === 0, t.blind === true, breaker);
+      // the first file's request is the one that asks for findings (see toldFindings), and for what teammates shared
+      const context = i === 0 ? asksContext : null;
+      const answer = checkFile(config, developer, t.rel, abs, t.top, t.blind ? null : edit, source, ownSession, i === 0, t.blind === true, breaker, context);
+      if (!context) return answer;
+      return answer.then((result) => {
+        lib.keepContextNote(ownSession, result, { checked: context.again });
+        return result;
+      });
     })
   );
   // whether the server answered, kept for the next edit before anything else is worked out
@@ -789,6 +867,10 @@ async function main() {
   const advised = checked
     .map((t, i) => adviseOn(t.rel, t.top, heard[i], config, pending[i], history))
     .filter(Boolean);
+  // what the agentmash mod reads at tool.check to hold this call with buttons (recordDecision in lib.mjs)
+  lib.recordDecision?.({ toolUseId: input?.tool_use_id, sessionId, advised, answers: checked.map((t, i) => [t.rel, heard[i]]) });
+  // and what the room window on this machine shows as agentmash catching it (noteMoment in lib.mjs)
+  lib.noteMoment?.({ room: config.room, sessionId, client: CLIENT, advised, answers: checked.map((t, i) => [t.rel, heard[i]]) });
 
   // Strict mode blocks on writes that happened; a claim alone is intent, and
   // intent gets the advisory path in every mode, and so does work not merged
@@ -802,7 +884,11 @@ async function main() {
     const taskHint = (
       lib.promptForEdit?.(sessionId, input?.agent_id) ?? { task_hint: readSessionCache(sessionId).task_hint }
     ).task_hint;
-    return withFindings(strictOutcome(blocking.blocks, sessionId, blocking.file, taskHint));
+    const outcome = strictOutcome(blocking.blocks, sessionId, blocking.file, taskHint);
+    // the one warning strict mode showed, stopped or let through by an acknowledgment (see reportWarnings)
+    const report = { checked, results, developer, sessionId, agentId: input?.agent_id, projectDir, strict: true };
+    reportWarnings(config, { ...report, shown: [blocking], acknowledged: outcome?.hookSpecificOutput?.permissionDecision !== 'deny' });
+    return withFindings(outcome);
   }
 
   // A file advised on starts its cooldown again, naming everyone it has named
@@ -826,12 +912,15 @@ async function main() {
     });
   }
   if (advised.length === 0) return withFindings(null);
+  // every warning and claim note this advisory shows (see reportWarnings)
+  reportWarnings(config, { shown: advised, checked, results, developer, sessionId, agentId: input?.agent_id, projectDir, strict: config.strict === true });
   return withFindings(advisory(advised.map((a) => a.text).join('\n\n')));
 }
 
 main()
   .then((payload) => {
-    if (payload) emitAndExit(payload);
+    const said = hearing && lib.withContextNote ? lib.withContextNote(payload, hearing) : payload;
+    if (said) emitAndExit(said);
     else finish();
   })
   .catch(finish);

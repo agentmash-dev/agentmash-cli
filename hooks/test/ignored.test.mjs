@@ -42,7 +42,7 @@ function repository() {
   writeFile(dir, 'src/models/user.ts', 'export interface User { id: string }\n');
   writeFile(dir, 'src/models/team.ts', 'export interface Team { id: string }\n');
   writeFile(dir, 'dist/vendor.js', 'export const v = 1;\n');
-  writeFile(dir, '.gitignore', '.env\nscratch/\ndist/\n');
+  writeFile(dir, '.gitignore', '.env\nscratch/\ndist/\n*.log\n');
   git('add', '-A');
   git('add', '-f', 'dist/vendor.js');
   git('commit', '-q', '-m', 'init');
@@ -187,14 +187,14 @@ test('git is asked once a session about a file, until what its answer was read f
   const sessionId = session();
   const at = (rel) => ({ rel, top: repo });
   const rels = (set) => [...set].map((t) => t.rel).sort();
-  const files = () => ['.env', 'scratch/notes.ts', 'src/models/user.ts', 'dist/vendor.js'].map(at);
+  const files = () => ['debug.log', 'scratch/notes.ts', 'src/models/user.ts', 'dist/vendor.js'].map(at);
 
-  assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId })), ['.env', 'scratch/notes.ts']);
-  assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId, budgetMs: 0 })), ['.env', 'scratch/notes.ts'], 'from the session, with no time to ask git');
+  assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId })), ['debug.log', 'scratch/notes.ts']);
+  assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId, budgetMs: 0 })), ['debug.log', 'scratch/notes.ts'], 'from the session, with no time to ask git');
   assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId: session(), budgetMs: 0 })), [], 'another session has no answers, and git no time');
 
   // .gitignore changed: every answer read from it is asked again
-  writeFile(repo, '.gitignore', 'scratch/\ndist/\n');
+  writeFile(repo, '.gitignore', '.env\nscratch/\ndist/\n');
   assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId, budgetMs: 0 })), [], 'no answer is taken from before the change');
   assert.deepEqual(rels(await lib.gitIgnored(files(), { sessionId })), ['scratch/notes.ts']);
 
@@ -205,7 +205,7 @@ test('git is asked once a session about a file, until what its answer was read f
 
   // in no repository at all, nothing is ignored, and git is not asked
   const elsewhere = fs.realpathSync(tempDir('agentmash-ignored-plain-'));
-  assert.deepEqual(rels(await lib.gitIgnored([{ rel: '.env', top: elsewhere }], { sessionId })), []);
+  assert.deepEqual(rels(await lib.gitIgnored([{ rel: 'debug.log', top: elsewhere }], { sessionId })), []);
 });
 
 // git quotes a name with a quote, a backslash, a tab, a newline or DEL in it
@@ -221,9 +221,10 @@ test('a file git ignores is found ignored whatever its name holds', async () => 
 });
 
 // A file in a checkout git gave no answer about (out of time, no git to run,
-// a repository git cannot read) may be one it ignores, a .env as much as
+// a repository git cannot read) may be one it ignores, a build log as much as
 // anything: its edit is still reported and warned about by its name and line
-// counts, but nothing read from its text leaves the machine with it.
+// counts, but nothing read from its text leaves the machine with it. A .env
+// is never one of them: it is ignored by its name, whatever git can say.
 
 /** PATH set to a folder with no git in it, for as long as `fn` runs, in this process. */
 async function withoutGit(fn) {
@@ -240,8 +241,8 @@ test('a file git gave no answer about is unanswered, not taken as one git does n
   const repo = repository();
   const at = (rel) => ({ rel, top: repo });
   const rels = (set) => [...set].map((t) => t.rel).sort();
-  const files = () => ['.env', 'scratch/notes.ts', 'src/models/user.ts', 'dist/vendor.js'].map(at);
-  const all = ['.env', 'dist/vendor.js', 'scratch/notes.ts', 'src/models/user.ts'];
+  const files = () => ['debug.log', 'scratch/notes.ts', 'src/models/user.ts', 'dist/vendor.js'].map(at);
+  const all = ['debug.log', 'dist/vendor.js', 'scratch/notes.ts', 'src/models/user.ts'];
 
   // no time to ask git: nothing is known either way, and gitIgnored, which
   // only leaves out what git ignores, leaves out nothing
@@ -252,41 +253,61 @@ test('a file git gave no answer about is unanswered, not taken as one git does n
 
   // given the time, every one is answered, and kept for the session
   const asked = await lib.gitIgnoreAnswers(files(), { sessionId });
-  assert.deepEqual([rels(asked.ignored), rels(asked.unanswered)], [['.env', 'scratch/notes.ts'], []]);
+  assert.deepEqual([rels(asked.ignored), rels(asked.unanswered)], [['debug.log', 'scratch/notes.ts'], []]);
   const kept = await lib.gitIgnoreAnswers(files(), { sessionId, budgetMs: 0 });
-  assert.deepEqual([rels(kept.ignored), rels(kept.unanswered)], [['.env', 'scratch/notes.ts'], []], 'from the session');
+  assert.deepEqual([rels(kept.ignored), rels(kept.unanswered)], [['debug.log', 'scratch/notes.ts'], []], 'from the session');
 
   // no git to run: unanswered, and asked again once there is one
   const fresh = session();
   const missing = await withoutGit(() => lib.gitIgnoreAnswers(files(), { sessionId: fresh }));
   assert.deepEqual([rels(missing.ignored), rels(missing.unanswered)], [[], all]);
   const found = await lib.gitIgnoreAnswers(files(), { sessionId: fresh });
-  assert.deepEqual([rels(found.ignored), rels(found.unanswered)], [['.env', 'scratch/notes.ts'], []]);
+  assert.deepEqual([rels(found.ignored), rels(found.unanswered)], [['debug.log', 'scratch/notes.ts'], []]);
 
   // in no repository at all, nothing is ignored and nothing is unanswered
   const elsewhere = fs.realpathSync(tempDir('agentmash-ignored-plain-'));
-  const plain = await lib.gitIgnoreAnswers([{ rel: '.env', top: elsewhere }], { sessionId: session() });
+  const plain = await lib.gitIgnoreAnswers([{ rel: 'debug.log', top: elsewhere }], { sessionId: session() });
   assert.deepEqual([rels(plain.ignored), rels(plain.unanswered)], [[], []]);
 });
 
 test('a repository git refuses to read stays unanswered for the session', async () => {
   const repo = repository();
-  const files = () => ['.env', 'src/models/user.ts'].map((rel) => ({ rel, top: repo }));
+  const files = () => ['debug.log', 'src/models/user.ts'].map((rel) => ({ rel, top: repo }));
   const rels = (set) => [...set].map((t) => t.rel).sort();
   const sessionId = session();
   // as if another account owned it: git exits 128 and says nothing about any file
   process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
   try {
     const refused = await lib.gitIgnoreAnswers(files(), { sessionId });
-    assert.deepEqual([rels(refused.ignored), rels(refused.unanswered)], [[], ['.env', 'src/models/user.ts']]);
+    assert.deepEqual([rels(refused.ignored), rels(refused.unanswered)], [[], ['debug.log', 'src/models/user.ts']]);
   } finally {
     delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
   }
   // git will not say next time either, so it is not asked again this session
   const again = await lib.gitIgnoreAnswers(files(), { sessionId });
-  assert.deepEqual([rels(again.ignored), rels(again.unanswered)], [[], ['.env', 'src/models/user.ts']]);
+  assert.deepEqual([rels(again.ignored), rels(again.unanswered)], [[], ['debug.log', 'src/models/user.ts']]);
   const other = await lib.gitIgnoreAnswers(files(), { sessionId: session() });
-  assert.deepEqual([rels(other.ignored), rels(other.unanswered)], [['.env'], []], 'another session asks for itself');
+  assert.deepEqual([rels(other.ignored), rels(other.unanswered)], [['debug.log'], []], 'another session asks for itself');
+});
+
+test('a .env or a key is ignored by its name, whatever git can say, in a repository or not', async () => {
+  const repo = repository();
+  const files = () => ['.env.local', 'certs/dev.pem', 'src/models/user.ts'].map((rel) => ({ rel, top: repo }));
+  const rels = (set) => [...set].map((t) => t.rel).sort();
+  const rushed = await lib.gitIgnoreAnswers(files(), { sessionId: session(), budgetMs: 0 });
+  assert.deepEqual([rels(rushed.ignored), rels(rushed.unanswered)], [['.env.local', 'certs/dev.pem'], ['src/models/user.ts']]);
+  const missing = await withoutGit(() => lib.gitIgnoreAnswers(files(), { sessionId: session() }));
+  assert.deepEqual([rels(missing.ignored), rels(missing.unanswered)], [['.env.local', 'certs/dev.pem'], ['src/models/user.ts']]);
+  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+  try {
+    const refused = await lib.gitIgnoreAnswers(files(), { sessionId: session() });
+    assert.deepEqual(rels(refused.ignored), ['.env.local', 'certs/dev.pem']);
+  } finally {
+    delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+  }
+  const elsewhere = fs.realpathSync(tempDir('agentmash-ignored-plain-'));
+  const plain = await lib.gitIgnoreAnswers([{ rel: '.env', top: elsewhere }, { rel: 'a.ts', top: elsewhere }], { sessionId: session() });
+  assert.deepEqual([rels(plain.ignored), rels(plain.unanswered)], [['.env'], []]);
 });
 
 test("a change's summary can leave out the names it reads from the text", () => {

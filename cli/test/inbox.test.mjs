@@ -27,6 +27,7 @@ import {
   takenByHand,
 } from '../inbox.mjs';
 import { tempDir } from './fixtures/tmp.mjs';
+import { within } from '../../tools/test-timing.mjs';
 
 const CLI_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const MODULE = pathToFileURL(path.join(CLI_DIR, 'inbox.mjs')).href;
@@ -577,6 +578,40 @@ test('the code is a new one every time, and only that code says yes', async () =
   }
 });
 
+test('another command asks in its own words, at the same terminal, with the same code; accept’s own words stay as they were', async () => {
+  const at = (typed) => {
+    const t = { shown: '', closed: false };
+    t.say = (text) => (t.shown += text);
+    t.line = async () => typed;
+    t.close = () => (t.closed = true);
+    return t;
+  };
+  const accept = at('wxyz');
+  assert.equal(await confirmedAtTerminal('msg_AAAAAAAAAAAAAAAAAAAAAA', accept, { code: 'wxyz' }), 'yes');
+  assert.equal(
+    accept.shown,
+    '\n  accept msg_AAAAAAAAAAAAAAAAAAAAAA? only you can say yes to it, here at your own terminal.\n' +
+      '  type wxyz and press enter to accept it, or anything else to leave it waiting: '
+  );
+
+  const words = { question: 'pricing-rules.md, 3.1 KB, goes to alice and bob.\none key on line 14 is masked.', yes: 'send it', no: 'send nothing' };
+  for (const [typed, said] of [['wxyz', 'yes'], ['send it', 'no'], ['', 'no'], [null, 'none']]) {
+    const share = at(typed);
+    assert.equal(await confirmedAtTerminal(null, share, { code: 'wxyz', words }), said, String(typed));
+    assert.ok(share.closed);
+    assert.equal(
+      share.shown,
+      '\n  pricing-rules.md, 3.1 KB, goes to alice and bob.\n  one key on line 14 is masked.\n' +
+        '  type wxyz and press enter to send it, or anything else to send nothing: '
+    );
+  }
+
+  // a file's name or a teammate's draws nothing of its own there: no escape that clears the line or moves the cursor
+  const forged = at('wxyz');
+  await confirmedAtTerminal(null, forged, { code: 'wxyz', words: { ...words, question: 'a\x1b[2K\r\tb\x9b1A.md goes to alice.' } });
+  assert.match(forged.shown, /^\n {2}a\[2Kb1A\.md goes to alice\.\n {2}type wxyz/);
+});
+
 test('on Windows the code goes to the console itself, not to a file named CONOUT$ where the command runs', { skip: process.platform !== 'win32' && 'the console device is Windows only' }, () => {
   // run where the person's repo would be: a relative CONOUT$ is a plain file there, which nobody reads
   const cwd = tempDir('agentmash-inbox-conout-');
@@ -586,6 +621,28 @@ test('on Windows the code goes to the console itself, not to a file named CONOUT
   const res = spawnSync(process.execPath, ['--input-type=module', '-e', script, MODULE], { cwd, input: '', encoding: 'utf8' });
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(fs.readdirSync(cwd), [], 'no file holding the code');
+});
+
+test('on Windows, where the terminal is stdin itself, a command can ask a second time', async () => {
+  // as Windows has it, on every machine: stdin is the console, and what is said goes to a device
+  const script =
+    "const fs = (await import('node:fs')).default; const { devNull } = await import('node:os');" +
+    ' const m = await import(process.argv[1]);' +
+    " const open = fs.openSync; fs.openSync = (file, flags) => open(String(file).endsWith('CONOUT$') ? devNull : file, flags);" +
+    " Object.defineProperty(process, 'platform', { value: 'win32' }); process.stdin.isTTY = true;" +
+    ' m.ownTerminal().close(); const t = m.ownTerminal(); const said = t.line(5_000);' +
+    " process.stdout.write('asked\\n'); console.log(JSON.stringify(await said)); t.close();";
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script, MODULE], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const timer = setTimeout(() => child.kill('SIGKILL'), within(20_000));
+  let out = '';
+  child.stdout.on('data', (d) => {
+    if (!out.includes('asked') && String(out + d).includes('asked')) child.stdin.write('yes\n');
+    out += d;
+  });
+  // stdin stays open behind it, as a console does, and the command ends all the same
+  const code = await new Promise((resolve) => child.on('close', resolve));
+  clearTimeout(timer);
+  assert.deepEqual([code, out], [0, 'asked\n"yes"\n']);
 });
 
 test('a server from before the inbox is said to be one', async () => {

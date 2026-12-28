@@ -193,6 +193,8 @@ test("login keeps what each agent's file held before it, and logout leaves those
   const server = await startServer();
   // Codex and Cursor with the person's files, Zed's settings as Zed first writes them, and Codex's sign-in beside them
   const m = machine({ copilot: false });
+  // Cursor in the form that writes into its own files, which is what this is about (agent-cursor.test.mjs has its plugin)
+  m.env.AGENTMASH_PLUGINS_DIR = tempDir('agentmash-no-plugins-');
   const zed =
     process.platform === 'win32' ? path.join(m.home, 'AppData', 'Roaming', 'Zed', 'settings.json') : path.join(m.home, '.config', 'zed', 'settings.json');
   fs.mkdirSync(path.dirname(zed), { recursive: true });
@@ -242,10 +244,12 @@ test("login keeps what each agent's file held before it, and logout leaves those
 // of a broken file that still held ours. Run with such a folder on every OS.
 test("a Windows hooks folder is ours in a file's text as JSON writes it: login again, inspect and logout all find it", () => {
   const hookDir = 'C:\\Users\\bob\\.agentmash\\hooks';
-  const saved = Object.fromEntries([...CLEARED, 'APPDATA'].map((k) => [k, process.env[k]]));
+  const saved = Object.fromEntries([...CLEARED, 'APPDATA', 'AGENTMASH_PLUGINS_DIR'].map((k) => [k, process.env[k]]));
   const machineFor = () => {
     const home = folder();
     for (const k of CLEARED) delete process.env[k];
+    // the agents' direct form, which writes into their own files (a plugin would leave them alone)
+    process.env.AGENTMASH_PLUGINS_DIR = folder();
     process.env.XDG_CONFIG_HOME = path.join(home, '.config');
     process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
     // Continue is connected only where it has a config.yaml (its own first one)

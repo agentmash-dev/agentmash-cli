@@ -12,6 +12,16 @@ const made = [];
 
 process.once('exit', removeTempDirs);
 
+// A file stopped from outside (Ctrl-C, or a runner that gives up on a run and
+// stops it) gets a signal and no 'exit', so its folders would stay. Remove
+// them, then let the signal end the process as it would have.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    removeTempDirs();
+    process.kill(process.pid, signal);
+  });
+}
+
 /** A new empty folder under os.tmpdir() whose name starts with prefix, gone when this process exits. */
 export function tempDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

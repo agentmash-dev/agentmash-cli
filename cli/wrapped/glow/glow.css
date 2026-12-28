@@ -1,0 +1,65 @@
+/* The glow stories' frame and tile (glow/kit.mjs writes the rest inline). */
+.g-story{position:relative;width:1080px;height:1920px;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;color:#ffffff;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:geometricPrecision}
+.g-story.g-x{width:1920px;height:1080px}
+.g-story *{box-sizing:border-box}
+.g-story p{margin:0}
+.g-tile{position:absolute;border:1.5px solid rgba(255,255,255,0.08);overflow:hidden}
+.g-mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+
+/* Motion, in the spirit of Wrapped's: solid, quick and on one beat. Nothing
+   blurs in, nothing floats about, and a big gesture is kept for each story's
+   hero. An element with data-a="<name>" plays that entrance when its story
+   mounts: --d is its delay, --t its length, --e its easing, set in its own
+   style ("--d: 240ms;"). Entrances fill backwards only: before they start
+   they hold their first frame, after they end the element is simply itself,
+   so a story drawn still (.g-still: the PNG export, the screenshot tool, the
+   site's fan) or with reduced motion is its last frame.
+   - text (<p>) comes in as a line rising out from under its own baseline,
+     whatever entrance it was given, the way Wrapped sets type;
+   - tiles open from their bottom edge as they rise (rise), or come in from a
+     side (slide-l, slide-r, drop), solid, never fading;
+   - pop, zoom and blur are snaps: a short scale settle, no blur, no bounce
+     past a hair;
+   - bars and capsules grow (grow-y, grow-down, grow-x, grow-x-r), type and
+     shapes wipe across (wipe, wipe-up), lines draw (draw);
+   - the one loop is breathe, a bop on the beat (two beats at 120 BPM);
+     drift, float and shimmer stand still. */
+.g-story [data-a]{animation-duration:var(--t,560ms);animation-delay:var(--d,0ms);animation-timing-function:var(--e,cubic-bezier(.19,1,.22,1));animation-fill-mode:backwards}
+.g-story [data-a="fade"]{animation-name:g-fade}
+.g-story [data-a="rise"]{animation-name:g-rise}
+.g-story [data-a="drop"]{animation-name:g-drop}
+.g-story [data-a="slide-l"]{animation-name:g-slide-l}
+.g-story [data-a="slide-r"]{animation-name:g-slide-r}
+.g-story [data-a="pop"]{animation-name:g-pop;--e:cubic-bezier(.3,1.18,.5,1)}
+.g-story [data-a="zoom"]{animation-name:g-snap}
+.g-story [data-a="blur"]{animation-name:g-snap}
+.g-story [data-a="grow-y"]{animation-name:g-grow-y;transform-origin:50% 100%}
+.g-story [data-a="grow-down"]{animation-name:g-grow-y;transform-origin:50% 0}
+.g-story [data-a="grow-x"]{animation-name:g-grow-x;transform-origin:0 50%}
+.g-story [data-a="grow-x-r"]{animation-name:g-grow-x;transform-origin:100% 50%}
+.g-story [data-a="wipe"]{animation-name:g-wipe}
+.g-story [data-a="wipe-up"]{animation-name:g-wipe-up}
+.g-story [data-a="spin"]{animation-name:g-spin}
+.g-story [data-a="draw"]{animation-name:g-draw}
+.g-story p[data-a="fade"],.g-story p[data-a="rise"],.g-story p[data-a="blur"],.g-story p[data-a="zoom"],.g-story p[data-a="drop"]{animation-name:g-line}
+.g-story [data-a="breathe"]{animation:g-bop var(--t,1000ms) linear var(--d,0ms) infinite both}
+.g-story [data-a="drift"],.g-story [data-a="float"],.g-story [data-a="shimmer"]{animation:none}
+@keyframes g-fade{from{opacity:0}}
+@keyframes g-rise{from{transform:translateY(56px);clip-path:inset(100% 0 0 0)}to{transform:none;clip-path:inset(0 0 0 0)}}
+@keyframes g-drop{from{transform:translateY(-120px)}}
+@keyframes g-slide-l{from{transform:translateX(-1140px)}}
+@keyframes g-slide-r{from{transform:translateX(1140px)}}
+@keyframes g-pop{from{transform:scale(.5);opacity:0}35%{opacity:1}}
+@keyframes g-snap{from{transform:scale(1.12);opacity:0}25%{opacity:1}}
+@keyframes g-line{from{transform:translateY(125%);clip-path:inset(-150% -12% 100% -12%)}to{transform:none;clip-path:inset(-25% -12% -25% -12%)}}
+@keyframes g-grow-y{from{transform:scaleY(0)}}
+@keyframes g-grow-x{from{transform:scaleX(0)}}
+@keyframes g-wipe{from{clip-path:inset(-20% 100% -20% 0)}to{clip-path:inset(-20% 0 -20% 0)}}
+@keyframes g-wipe-up{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes g-spin{from{transform:rotate(-90deg) scale(.6);opacity:0}30%{opacity:1}}
+@keyframes g-draw{from{stroke-dashoffset:var(--len,1)}}
+@keyframes g-bop{0%,100%{transform:scale(1)}10%{transform:scale(var(--s,1.035))}40%{transform:scale(1)}}
+.g-still [data-a],.g-still [data-a] *{animation:none!important}
+/* a drawn line's dash pattern changes how Chrome antialiases its edges: still, it is a plain line */
+.g-still [data-a="draw"]{stroke-dasharray:none}
+@media (prefers-reduced-motion:reduce){.g-story [data-a]{animation:none!important}}

@@ -1,0 +1,8 @@
+{"timestamp":"2026-04-03T09:00:00.000Z","type":"session_meta","payload":{"id":"cx-w1","timestamp":"2026-04-03T09:00:00.000Z","cwd":"/Users/me/words","originator":"codex_cli_rs","cli_version":"0.169.0"}}
+{"timestamp":"2026-04-03T09:00:01.000Z","type":"turn_context","payload":{"cwd":"/Users/me/words","model":"gpt-5.5"}}
+{"timestamp":"2026-04-03T09:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /Users/me/words\n\n<INSTRUCTIONS>\nplease always please\n</INSTRUCTIONS>"}]}}
+{"timestamp":"2026-04-03T09:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/Users/me/words</cwd>\n  <note>please</note>\n</environment_context>"}]}}
+{"timestamp":"2026-04-03T09:00:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"please make it pretty"}]}}
+{"timestamp":"2026-04-03T09:00:05.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":1010}}}}
+{"timestamp":"2026-04-03T09:01:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"redo it"}]}}
+{"timestamp":"2026-04-03T09:01:05.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":2000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":2010}}}}

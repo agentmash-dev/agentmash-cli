@@ -1,0 +1,320 @@
+<!doctype html>
+<!--
+  agentmash's room view, drawn by a host that renders MCP Apps beside the text of mash_overview or impact.
+  It reads only what the tool's result carries (structuredContent, built by app.mjs), asks the host for
+  nothing but its context, a size and to open a link, and fetches nothing: no network, no fonts, no images,
+  which is what the host's default content policy allows. Colours are the harness's tokens (the lobby's
+  apps/ui/src/styles.css, its dark :root set and its light one), picked by the host's theme. Data is put on
+  the page as text nodes only, never as markup.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentmash</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --text: #e4e4e4; --dim: #b2b2b2; --dimmer: #8c8c8c; --line: rgba(255, 255, 255, 0.08);
+    --accent: #88c0d0; --accent-text: #88c0d0; --live: #87b4f5; --bad: #e0868e; --warn: #ebcb8b; --done: #a3be8c;
+    --ui: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  }
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --text: #161616; --dim: #4c4c4c; --dimmer: #575757; --line: rgba(10, 10, 10, 0.08);
+    --accent: #4e8494; --accent-text: #2f6675; --live: #365f9a; --bad: #97454f; --warn: #775b18; --done: #4f6b3a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 14px/1.5 var(--host-sans, var(--ui)); color: var(--text); padding: 4px 2px 6px; -webkit-font-smoothing: antialiased; }
+  .space { font-weight: 600; font-size: 15px; margin: 0; }
+  .summary { margin: 2px 0 0; color: var(--dim); max-width: 64ch; }
+  section { margin-top: 18px; }
+  .label { font-size: 12px; color: var(--dimmer); margin: 0 0 6px; letter-spacing: 0.01em; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .person { padding: 6px 0; border-top: 1px solid var(--line); }
+  .person:first-child { border-top: 0; padding-top: 0; }
+  .who { display: flex; align-items: baseline; gap: 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; transform: translateY(-1px); background: transparent; box-shadow: inset 0 0 0 1px var(--dimmer); }
+  .dot.working { background: var(--live); box-shadow: none; }
+  .dot.online { background: var(--done); box-shadow: none; }
+  .dot.idle { background: var(--dimmer); box-shadow: none; }
+  .name { font-weight: 500; }
+  .state { color: var(--dimmer); font-size: 13px; }
+  .agent { margin: 2px 0 0 15px; color: var(--dim); font-size: 13px; }
+  .path { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
+  .row { padding: 3px 0; color: var(--dim); font-size: 13px; }
+  .bad { color: var(--bad); }
+  .impact { margin-top: 18px; color: var(--dim); font-size: 13px; max-width: 70ch; }
+  .note { color: var(--dimmer); font-size: 13px; margin-top: 12px; max-width: 70ch; }
+  .text { white-space: pre-wrap; color: var(--dim); font-size: 13px; }
+  a.open { display: inline-block; margin-top: 16px; color: var(--accent-text); text-decoration: none; font-size: 13px; cursor: pointer; }
+  a.open:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main id="root" aria-live="polite"></main>
+<script>
+(() => {
+  'use strict';
+  const root = document.getElementById('root');
+  const TOOLS = { claude: 'Claude Code', 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini CLI', antigravity: 'Antigravity', copilot: 'GitHub Copilot', opencode: 'OpenCode', devin: 'Devin' };
+  const STATE = { working: 'working', online: 'online', idle: 'idle', offline: 'offline' };
+
+  // ── talking to the host: JSON-RPC 2.0 over postMessage, as the spec's "Transport Layer" says ──────────────
+  let nextId = 1;
+  const waiting = new Map();
+  const host = window.parent && window.parent !== window ? window.parent : null;
+  function send(message) { if (host) host.postMessage({ jsonrpc: '2.0', ...message }, '*'); }
+  function request(method, params) {
+    const id = nextId++;
+    send({ id, method, params });
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      setTimeout(() => { if (waiting.delete(id)) reject(new Error('the host did not answer')); }, 10000);
+    });
+  }
+  const notify = (method, params) => send({ method, params });
+
+  window.addEventListener('message', (event) => {
+    if (host && event.source !== host) return;
+    const m = event.data;
+    if (!m || m.jsonrpc !== '2.0') return;
+    if (m.id !== undefined && waiting.has(m.id) && !m.method) {
+      const w = waiting.get(m.id);
+      waiting.delete(m.id);
+      if (m.error) w.reject(new Error(m.error.message || 'error'));
+      else w.resolve(m.result);
+      return;
+    }
+    if (m.method === 'ui/notifications/tool-result') show(m.params || {});
+    else if (m.method === 'ui/notifications/host-context-changed') applyContext(m.params || {});
+    else if (m.method === 'ui/notifications/tool-cancelled') say('The call was cancelled before agentmash answered.');
+    else if (m.method === 'ui/resource-teardown' && m.id !== undefined) send({ id: m.id, result: {} });
+    else if (m.method === 'ping' && m.id !== undefined) send({ id: m.id, result: {} });
+  });
+
+  function applyContext(context) {
+    if (context.theme === 'light' || context.theme === 'dark') document.documentElement.dataset.theme = context.theme;
+    const vars = context.styles && context.styles.variables;
+    if (vars && typeof vars['--font-sans'] === 'string') document.documentElement.style.setProperty('--host-sans', vars['--font-sans']);
+  }
+
+  // the host sizes the frame to what is drawn: told on every change
+  let lastHeight = 0;
+  new ResizeObserver(() => {
+    const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (height !== lastHeight) { lastHeight = height; notify('ui/notifications/size-changed', { width: Math.ceil(document.documentElement.clientWidth), height }); }
+  }).observe(document.documentElement);
+
+  // ── drawing ────────────────────────────────────────────────────────────────────────────────────────────
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  const and = (items) => (items.length <= 1 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]);
+  const num = (n) => Number(n).toLocaleString('en-US');
+  const times = (n, one, many) => (n === 1 ? one : num(n) + ' ' + many);
+  const count = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : num(n) + ' times');
+  const toolName = (id) => TOOLS[id] || (id ? id.charAt(0).toUpperCase() + id.slice(1) : 'An agent');
+  function until(iso) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return '';
+    const d = new Date(t);
+    return 'until ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function say(text) { root.replaceChildren(el('p', 'summary', text)); }
+
+  function link(view, words) {
+    const a = el('a', 'open', words);
+    a.href = view.space.link;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      request('ui/open-link', { url: view.space.link }).catch(() => {});
+    });
+    return a;
+  }
+
+  function summary(view) {
+    const others = view.people.filter((p) => !p.you);
+    const present = others.filter((p) => p.status === 'working' || p.status === 'online');
+    let team;
+    const mine = view.people.filter((p) => p.you).reduce((n, p) => n + p.agents.length, 0);
+    if (others.length === 0) {
+      team = view.roster === 'members' ? 'you are the only one here so far' : 'no teammate’s agent has reported work lately';
+      if (mine > 1) team += ', with ' + mine + ' agents of your own working in parallel';
+      // alone, a collision can only be between your own agents: said when there is one, and otherwise not at all
+      if (!Array.isArray(view.collisions) || view.collisions.length === 0) return team.charAt(0).toUpperCase() + team.slice(1) + '.';
+    }
+    else if (present.length === 0) team = others.length === 1 ? (others[0].name || others[0].login) + ' is not online right now' : 'none of your ' + others.length + ' teammates is online right now';
+    else {
+      const agents = present.reduce((n, p) => n + p.agents.length, 0);
+      const verb = present.every((p) => p.status === 'working') ? 'working' : 'online';
+      team = and(present.map((p) => p.name || p.login)) + (present.length === 1 ? ' is ' : ' are ') + verb + ' with ' + times(agents, 'one agent', 'agents');
+    }
+    const c = view.collisions;
+    const meets = c === 'unknown' ? 'we could not check for collisions' : !c || c.length === 0 ? 'there are no active collisions' : c.length === 1 ? 'there is one active collision' : 'there are ' + c.length + ' active collisions';
+    return team.charAt(0).toUpperCase() + team.slice(1) + ', and ' + meets + '.';
+  }
+
+  function personItem(p) {
+    const li = el('li', 'person');
+    const who = el('div', 'who');
+    who.append(el('span', 'dot ' + (STATE[p.status] || 'offline')), el('span', 'name', p.name || p.login));
+    who.append(el('span', 'state', (p.you ? 'you, ' : '') + (STATE[p.status] || 'offline')));
+    li.append(who);
+    for (const a of p.agents) {
+      const line = el('div', 'agent');
+      line.append(document.createTextNode(toolName(a.tool) + (a.branch ? ' on ' + a.branch : '') + (a.files.length ? ' · ' : '')));
+      a.files.forEach((f, i) => { if (i) line.append(document.createTextNode(', ')); line.append(el('span', 'path', f)); });
+      if (a.more) line.append(document.createTextNode(' and ' + a.more + ' more'));
+      li.append(line);
+    }
+    return li;
+  }
+
+  function section(label, items) {
+    const s = el('section');
+    s.append(el('p', 'label', label));
+    const ul = el('ul');
+    ul.append(...items);
+    s.append(ul);
+    return s;
+  }
+
+  function days(i) {
+    const span = i.window ? (Date.parse(i.window.until) - Date.parse(i.window.since)) / 86400000 : NaN;
+    return Number.isFinite(span) && span > 0 ? 'In the last ' + times(Math.round(span), 'day', 'days') : 'This week';
+  }
+
+  // the session's line, as the end-of-session receipt says it, and the space's sentence
+  function impactLine(i) {
+    if (!i) return null;
+    if (i.state !== 'ok') return el('p', 'impact', 'We could not read what agentmash counted, so the numbers are unknown.');
+    const levels = Object.keys(i.labels).filter((k) => i.warnings[k] > 0).map((k) => i.warnings[k] + ' ' + i.labels[k]);
+    const total = Object.values(i.warnings).reduce((a, b) => a + b, 0);
+    let text;
+    if (i.form === 'session') {
+      // the words every surface uses (overview.md): steered away, went ahead, still open
+      const parts = [];
+      if (i.steered) parts.push('steered away ' + (i.steered === total ? (total === 2 ? 'both times' : total === 1 ? '' : 'each time') : count(i.steered)));
+      if (i.proceeded) parts.push('went ahead ' + (i.proceeded === total ? (total === 2 ? 'both times' : total === 1 ? '' : 'each time') : count(i.proceeded)));
+      const after = parts.length ? 'it ' + and(parts.map((p) => p.trim())) : '';
+      const open = i.pending ? (parts.length ? '; ' : '') + times(i.pending, 'one is', 'are') + ' still open' : '';
+      text = total === 0
+        ? 'agentmash this session: no warnings so far' + (i.claims_made ? ', and your agent made ' + times(i.claims_made, 'one claim', 'claims') : '') + '.'
+        : 'agentmash this session: warned your agent ' + count(total) + (levels.length ? ' (' + and(levels) + ')' : '') + (after ? ', and ' + after : '') + open + '.';
+    } else {
+      const settled = [num(i.steered) + ' steered away', num(i.proceeded) + ' went ahead'].concat(i.pending ? [num(i.pending) + ' still open'] : []);
+      text = days(i) + ' agentmash warned agents ' + count(total) + ' before an edit' + (total ? ': ' + and(settled) + '.' : '.');
+    }
+    const p = el('p', 'impact', text);
+    if (i.example) p.append(document.createTextNode(' These are example numbers: this server does not count impact yet.'));
+    return p;
+  }
+
+  // what the space form counted, one fact a line, in the words every surface uses
+  function impactFacts(i) {
+    const levels = Object.keys(i.labels).map((k) => i.warnings[k] + ' ' + i.labels[k]);
+    return section('What we counted', [
+      el('li', 'row', 'Warnings by level: ' + levels.join(', ')),
+      el('li', 'row', times(i.collisions_settled, 'One collision', 'collisions') + ' settled before either side merged'),
+      el('li', 'row', times(i.overlaps_to_people, 'One overlap', 'overlaps') + ' sent to a person to decide'),
+      el('li', 'row', times(i.claims_made, 'One claim', 'claims') + ' made, and ' + times(i.routed_around, 'one edit', 'edits') + ' routed around a claim'),
+      el('li', 'row', times(i.agents_active, 'One agent', 'agents') + ' active for ' + times(i.agent_minutes, 'one agent-minute', 'agent-minutes') + ', ' + num(i.parallel_agent_minutes) + ' of them with two or more agents at once'),
+    ]);
+  }
+
+  function draw(view) {
+    const nodes = [];
+    nodes.push(el('p', 'space', view.space.name ? 'Space ' + view.space.name : 'Your space'));
+    if (view.view === 'agentmash.impact') {
+      nodes.push(impactLine(view.impact) || el('p', 'summary', 'We could not read what agentmash counted, so the numbers are unknown.'));
+      if (view.impact && view.impact.state === 'ok' && view.impact.form === 'space') nodes.push(impactFacts(view.impact));
+      nodes.push(link({ space: { link: view.space.analytics || view.space.link } }, 'See the analytics on agentmash.dev'));
+      return root.replaceChildren(...nodes);
+    }
+    if (view.state === 'unreachable') {
+      nodes.push(el('p', 'summary', 'We could not reach agentmash, so who is working here is unknown. That is not the same as nobody.'));
+      return root.replaceChildren(...nodes);
+    }
+    if (view.state === 'no_room') {
+      const p = el('p', 'summary', 'This repository is not connected to a space yet. ');
+      p.append(el('code', '', 'npx agentmash init'), document.createTextNode(' connects it, or joins the space a teammate made.'));
+      nodes.push(p);
+      return root.replaceChildren(...nodes);
+    }
+    nodes.push(el('p', 'summary', summary(view)));
+    if (view.people.length) {
+      const items = view.people.map(personItem);
+      if (view.more_people) items.push(el('li', 'row', 'and ' + view.more_people + ' more people'));
+      nodes.push(section('People', items));
+    }
+    if (Array.isArray(view.collisions) && view.collisions.length) {
+      nodes.push(section('Collisions', view.collisions.map((c) => {
+        const li = el('li', 'row');
+        li.append(el('span', 'path bad', c.path), document.createTextNode('  '), document.createTextNode(c.with.length ? 'your change meets ' + and(c.with.map((w) => w + '’s')) + (c.branch ? ' on ' + c.branch : '') : 'changed by more than one person'));
+        return li;
+      })));
+    }
+    if (Array.isArray(view.claims) && view.claims.length) {
+      nodes.push(section('Claims', view.claims.map((c) => {
+        const li = el('li', 'row');
+        c.paths.forEach((p, i) => { if (i) li.append(document.createTextNode(', ')); li.append(el('span', 'path', p)); });
+        li.append(document.createTextNode('  held by ' + c.login + (until(c.until) ? ' ' + until(c.until) : '')));
+        return li;
+      })));
+    }
+    if (view.hot.length) {
+      nodes.push(section('Hot files', view.hot.map((h) => {
+        const li = el('li', 'row');
+        li.append(el('span', 'path', h.path), document.createTextNode(h.by.length ? '  edited by ' + and(h.by) : ''));
+        return li;
+      })));
+    }
+    if (Array.isArray(view.tasks) && view.tasks.length) {
+      nodes.push(section('Tasks in progress', view.tasks.map((t) => el('li', 'row', t.id + '  ' + t.title + (t.assignee ? ' · ' + t.assignee : '')))));
+    }
+    if (view.shared && view.shared !== 'unknown' && view.shared.newest.length) {
+      const items = view.shared.newest.map((s) => {
+        const li = el('li', 'row', s.from + '  ');
+        li.append(el('span', 'path', s.title));
+        return li;
+      });
+      if (view.shared.count > items.length) items.push(el('li', 'row', view.shared.count + (view.shared.more ? ' or more' : '') + ' files in all'));
+      nodes.push(section('Shared with you', items));
+    }
+    const line = impactLine(view.impact);
+    if (line) nodes.push(line);
+    const unknown = ['collisions', 'claims', 'tasks', 'shared'].filter((k) => view[k] === 'unknown').map((k) => (k === 'shared' ? 'files shared with you' : k));
+    if (view.roster === 'activity') nodes.push(el('p', 'note', 'This machine is not signed in, so this shows only whose agents reported work lately. npx agentmash login shows the whole space.'));
+    if (unknown.length) nodes.push(el('p', 'note', 'We could not read the ' + and(unknown) + ' just now, so treat ' + (unknown.length === 1 ? 'it' : 'them') + ' as unknown, which is not the same as none.'));
+    nodes.push(link(view, view.people.some((p) => !p.you) ? 'Open this space on agentmash.dev' : 'Open this space on agentmash.dev to add a teammate'));
+    root.replaceChildren(...nodes);
+  }
+
+  // a result with no view (a host that dropped it, or an older server) shows its text, as every other host does
+  function show(result) {
+    const view = result.structuredContent;
+    if (view && (view.view === 'agentmash.room' || view.view === 'agentmash.impact')) return draw(view);
+    const text = (result.content || []).filter((c) => c && c.type === 'text').map((c) => c.text).join('\n\n');
+    root.replaceChildren(el('div', 'text', text || 'agentmash sent nothing to show.'));
+  }
+
+  // a preview with no host (the screenshots): the view handed in, in the theme asked for
+  if (window.__AGENTMASH_PREVIEW__) {
+    applyContext({ theme: window.__AGENTMASH_PREVIEW__.theme });
+    return show(window.__AGENTMASH_PREVIEW__.result);
+  }
+  say('Asking agentmash who is working here.');
+  request('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'agentmash', version: '1' }, appCapabilities: { availableDisplayModes: ['inline'] } })
+    .then((result) => { applyContext((result && result.hostContext) || {}); notify('ui/notifications/initialized', {}); })
+    .catch(() => notify('ui/notifications/initialized', {}));
+})();
+</script>
+</body>
+</html>

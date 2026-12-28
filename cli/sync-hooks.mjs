@@ -113,9 +113,15 @@ const sets = [
       'mcp_server.mjs',
       'mcp_coordination.mjs',
       'mcp_render.mjs',
+      'mcp_context.mjs',
+      'mcp_decisions.mjs',
+      // the room view as an MCP App, generated from cli/plugins/mcp-app; the server runs text-only without it
+      'mcp_app.mjs',
       // the generic hook any agent with hooks runs, and the answers it gives, at user level only
       'agent_hook.mjs',
       ...dialectFiles(),
+      // the token counts the stop and session_end hooks keep on this machine for `wrapped`, at user level only
+      'usage_ledger.mjs',
       // observing: what its two hooks and its worker share, then each of them, and what the worker
       // syncs with a room that shares, at user level only
       'observe.mjs',
@@ -123,6 +129,12 @@ const sets = [
       'observe_worker.mjs',
       'observe_recall.mjs',
       'observe_sync.mjs',
+      // reading meetings: its files, its client, its adapters, what it asks a model and the pass, at user level only
+      'meetings.mjs',
+      'meetings_client.mjs',
+      'meetings_providers.mjs',
+      'meetings_pick.mjs',
+      'meetings_worker.mjs',
     ],
   },
   { dir: 'mcp', files: ['server.mjs'] },

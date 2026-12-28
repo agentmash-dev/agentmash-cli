@@ -208,7 +208,7 @@ test("the heads-up is context the model reads, under Gemini CLI's own event name
 
     const events = (await eventsOf(server, 2, 6000)).map((r) => r.body);
     const reported = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([reported.tool, reported.task_hint, reported.session_id], ['gemini', typed, s]);
+    assert.deepEqual([reported.tool, reported.task_hint, reported.session_id], ['gemini', null, s]);
     assert.ok(!JSON.stringify(events).includes('export interface User'), 'a file named with @ never leaves with the prompt');
     const end = events.find((e) => e.event_type === 'session_end');
     assert.deepEqual([end.tool, end.end_reason, end.session_id], ['gemini', 'exit', s]);

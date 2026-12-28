@@ -945,7 +945,7 @@ test('doctor and status count a report the hooks kept as late, not lost, and one
       doctor.stdout
     );
     assert.match(doctor.stdout, /\n {6}1× kept to send again, then refused \(401 token_required\), last 10 min ago — this room wants a developer token from this machine: npx agentmash login --room\n/);
-    assert.doesNotMatch(doctor.stdout, /no reply|cut off|503/, 'a kept report is in no line');
+    assert.doesNotMatch(doctor.stdout, /no reply|cut off|\b503\b/, 'a kept report is in no line');
 
     const status = await run(['status'], m.env, repo);
     assert.equal(status.code, 0, status.stderr);

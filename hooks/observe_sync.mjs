@@ -38,7 +38,9 @@
 //
 // What leaves the machine is an observation's own fields and nothing else
 // (wireObservation): never the spool, a batch's text, a prompt, a tool's
-// input or output, a transcript, or where on this disk a checkout is.
+// input or output, a transcript, or where on this disk a checkout is. Nor a
+// finding in the person's own words (`quoted`), whose facts are their
+// prompt's words: observe.pendingLines never owes the room one.
 //
 // Nothing here throws, and nothing waits long: a request has four seconds
 // and a round eight.
@@ -164,7 +166,8 @@ function scrubber(top) {
     }
     return out + text.slice(from);
   };
-  return (text) => folders.reduce((out, [dir, as]) => swap(out, dir, as), lib.redactSecrets(String(text ?? '')));
+  // the folders first: a path is told from a key by what it is, not by a guess at a folder's name
+  return (text) => lib.redactSecrets(folders.reduce((out, [dir, as]) => swap(out, dir, as), String(text ?? '')));
 }
 
 /** A file as every machine of a room spells it, or null for one that is not in the repository (the server's repoRelativePath). */

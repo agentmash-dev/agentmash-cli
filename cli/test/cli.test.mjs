@@ -239,7 +239,7 @@ test('init --allow-public-key commits it all the same, says what anyone can read
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /acme\/app is public on GitHub, and --allow-public-key commits the room key to it all the same/);
     assert.ok(result.stdout.includes(`anyone who reads it holds the key, and ${KEY_OPENS}`));
-    assert.match(result.stdout, /first 500 characters of each prompt/);
+    assert.match(result.stdout, /the tasks they claim/);
     assert.match(result.stdout, /AgentMash is wired up/);
     const created = mock.requests.find((r) => r.path === '/rooms' && r.method === 'POST');
     assert.equal(created.body.allow_public_key, true, 'the room is made knowing its key is public on purpose');
@@ -648,7 +648,7 @@ test('init registers the MCP server and leaves the approval to each teammate', a
 
     // The launcher and the server it starts travel with the hooks, so a
     // teammate gets both by git pull, and neither needs an npm install.
-    for (const file of ['mcp_launcher.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs']) {
+    for (const file of ['mcp_launcher.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'mcp_context.mjs', 'mcp_decisions.mjs']) {
       assert.ok(fs.existsSync(path.join(repo, '.claude', 'agentmash', file)), `${file} should be installed`);
     }
 
@@ -1123,8 +1123,8 @@ test('init names the files git ignores here, with the rule, and commits them by 
     fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n.claude/\n');
     const result = await run(['init', '--server', mock.url], { cwd: repo });
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /git ignores 15 files of this install, so a commit leaves them out: teammates never get them/);
-    assert.match(result.stdout, /\.claude\/settings\.json, \.claude\/agentmash\/lib\.mjs and 13 more  ignored by \.gitignore:2: \.claude\//);
+    assert.match(result.stdout, /git ignores 17 files of this install, so a commit leaves them out: teammates never get them/);
+    assert.match(result.stdout, /\.claude\/settings\.json, \.claude\/agentmash\/lib\.mjs and 15 more  ignored by \.gitignore:2: \.claude\//);
     assert.doesNotMatch(result.stdout, /\.mcp\.json[^\n]*ignored by/, '.mcp.json is not ignored');
     assert.doesNotMatch(result.stdout, /git add \.claude/, 'git refuses an ignored folder named whole');
     // -f takes settings.json whole, and whatever the repository kept in it: said, with how to look first
@@ -1133,7 +1133,7 @@ test('init names the files git ignores here, with the rule, and commits them by 
     // the doctor, before anything is committed: present here, missing for everyone else
     const before = await run(['doctor'], { cwd: repo, env: { AGENTMASH_DEV: 'bob' } });
     assert.equal(before.code, 1);
-    assert.match(before.stdout, /✗ git ignores 15 files of this install/);
+    assert.match(before.stdout, /✗ git ignores 17 files of this install/);
     assert.match(before.stdout, /commit them by name, with -f: git add -f -- \.claude\/settings\.json \.claude\/agentmash\/lib\.mjs/);
     assert.match(before.stdout, /-f commits \.claude\/settings\.json whole/);
 
@@ -1142,7 +1142,7 @@ test('init names the files git ignores here, with the rule, and commits them by 
     gitIn(repo, ...printedAdd(result.stdout));
     const want = [
       '.claude/agentmash/config.json',
-      ...['lib.mjs', 'pre_tool_use.mjs', 'post_tool_use.mjs', 'user_prompt_submit.mjs', 'prompt_note.mjs', 'session_start.mjs', 'session_end.mjs', 'stop.mjs', 'mcp_launcher.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'git_post_commit.mjs'].map((f) => `.claude/agentmash/${f}`),
+      ...['lib.mjs', 'pre_tool_use.mjs', 'post_tool_use.mjs', 'user_prompt_submit.mjs', 'prompt_note.mjs', 'session_start.mjs', 'session_end.mjs', 'stop.mjs', 'mcp_launcher.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'mcp_context.mjs', 'mcp_decisions.mjs', 'git_post_commit.mjs'].map((f) => `.claude/agentmash/${f}`),
       '.claude/settings.json',
       '.mcp.json',
     ].sort();
@@ -1179,13 +1179,13 @@ test('init says when git would commit settings.json without the scripts it runs,
     fs.writeFileSync(path.join(repo, '.gitignore'), '*.mjs\n*.json\n!.claude/settings.json\n!.mcp.json\n');
     const result = await run(['init', '--server', mock.url], { cwd: repo });
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /git ignores 14 files of this install, so a commit leaves them out: teammates get settings\.json without the scripts it runs, and every hook fails/);
+    assert.match(result.stdout, /git ignores 16 files of this install, so a commit leaves them out: teammates get settings\.json without the scripts it runs, and every hook fails/);
     assert.match(result.stdout, /ignored by \.gitignore:1: \*\.mjs/);
     assert.match(result.stdout, /\.claude\/agentmash\/config\.json  ignored by \.gitignore:2: \*\.json/);
     assert.doesNotMatch(result.stdout, /settings\.json[^\n]*ignored by|\.mcp\.json[^\n]*ignored by/);
     assert.doesNotMatch(result.stdout, /-f commits/, 'nothing merged into is taken whole: settings.json and .mcp.json are let back in');
     gitIn(repo, ...printedAdd(result.stdout));
-    assert.equal(tracked(repo).length, 16, 'every file of the install');
+    assert.equal(tracked(repo).length, 18, 'every file of the install');
 
     // a later init that finds a script git ignores and nobody committed says so again
     gitIn(repo, 'rm', '-q', '--cached', '.claude/agentmash/stop.mjs');
@@ -1206,7 +1206,7 @@ test('init says -f takes an ignored .mcp.json whole, another server and its toke
     fs.writeFileSync(path.join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'other-mcp', env: { OTHER_TOKEN: 'not-for-git' } } } }, null, 2));
     const result = await run(['init', '--server', mock.url], { cwd: repo });
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /git ignores 16 files of this install[^\n]*\n[^\n]* and 14 more  ignored by \.gitignore:1: \.\*\n/, '.mcp.json among them');
+    assert.match(result.stdout, /git ignores 18 files of this install[^\n]*\n[^\n]* and 16 more  ignored by \.gitignore:1: \.\*\n/, '.mcp.json among them');
     assert.match(
       result.stdout,
       /-f commits \.claude\/settings\.json and \.mcp\.json whole, with whatever else is in them: if that is anything private \(another server's token, an env block\), look before you commit: git diff --cached -- \.claude\/settings\.json \.mcp\.json\n/
@@ -1629,6 +1629,36 @@ test('status prints who is working on what', async () => {
     assert.match(result.stdout, /no signal/);
   } finally {
     await mock.close();
+  }
+});
+
+test('status says which space the room is in, as this machine’s sign-in sees it, and nothing of one it could not ask', async () => {
+  const acme = { id: 'sp_x', name: 'Acme', rooms: [{ room_ref: 'rm_abc123', repo: 'acme/app', you_open: true }] };
+  for (const [spaces, signedIn, says] of [
+    [[acme], true, true],
+    [[], true, false],
+    [null, true, false],
+    [[acme], false, false],
+  ]) {
+    const mock = await startMockServer({ spaces });
+    const repo = makeRepo();
+    const home = tempDir('agentmash-status-space-home-');
+    try {
+      await run(['init', '--server', mock.url], { cwd: repo, env: { AGENTMASH_HOME: home } });
+      const config = path.join(repo, '.claude', 'agentmash', 'config.json');
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, 'utf8')), room_ref: 'rm_abc123' }));
+      if (signedIn) {
+        fs.mkdirSync(path.join(home, '.agentmash'), { recursive: true });
+        fs.writeFileSync(path.join(home, '.agentmash', 'user.json'), JSON.stringify({ url: mock.url, token: 'amu_statusspacestatusspacestatus', login: 'bob' }));
+      }
+      const result = await run(['status'], { cwd: repo, env: { AGENTMASH_HOME: home } });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(/in the space Acme/.test(result.stdout), says, JSON.stringify({ spaces, signedIn }));
+      assert.doesNotMatch(result.stdout, /no space|not in a space/, 'never says a room is in none');
+      assert.match(result.stdout, /alice@example\.com/, 'and the board as always');
+    } finally {
+      await mock.close();
+    }
   }
 });
 
@@ -2522,6 +2552,27 @@ test('doctor says a report turned away for want of a seat is the plan’s doing,
   }
 });
 
+test('doctor says a report turned away past the free agent-hours is the person’s own month, with where to upgrade', async () => {
+  const mock = await startMockServer();
+  const repo = makeRepo();
+  const home = tempDir('agentmash-cli-home-');
+  const env = { AGENTMASH_HOME: home, AGENTMASH_DEV: 'bob' };
+  try {
+    await run(['init', '--server', mock.url], { cwd: repo, env });
+    const upgrade = 'https://pay.example.com/agentmash';
+    seedReportLog(home, [failed(repo, mock.url, 5, { outcome: 'refused', status: 402, code: 'agent_hours_limit', upgrade_url: upgrade })]);
+    const result = await run(['doctor'], { cwd: repo, env });
+    // the hours are each developer's own, so the month used up is the person's, never the team's
+    assert.ok(
+      result.stdout.includes(`you have used your free agent-hours this month, so your new sessions are not shared until they reset on the 1st (UTC): ${upgrade}`),
+      result.stdout
+    );
+    assert.doesNotMatch(result.stdout, /team's free plan/);
+  } finally {
+    await mock.close();
+  }
+});
+
 test('delete and purge refuse to run without --yes', async () => {
   const repo = makeRepo();
   const mock = await startMockServer();
@@ -2709,7 +2760,7 @@ test('on a server that signs people in, a connected room is linked by its ref, n
 // all: a failed command sets exitCode, and the process ends when nothing is
 // left open.
 test('a failed command sets the exit code and never calls process.exit', async () => {
-  for (const file of ['agentmash.mjs', 'token.mjs', 'hook.mjs', 'inbox.mjs']) {
+  for (const file of ['agentmash.mjs', 'token.mjs', 'hook.mjs', 'inbox.mjs', 'context.mjs']) {
     const source = fs.readFileSync(path.join(CLI_DIR, file), 'utf8');
     // the MCP entry's bootstrap is a program of its own, in a string, and runs in Claude Code
     const calls = source.split('\n').filter((line) => /process\.exit\(/.test(line) && !/^\s*(\/\/|\*)/.test(line) && !/^\s*"/.test(line));

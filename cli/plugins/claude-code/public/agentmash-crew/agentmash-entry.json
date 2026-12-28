@@ -1,0 +1,13 @@
+{
+  "name": "agentmash",
+  "displayName": "agentmash",
+  "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+  "category": "development",
+  "tags": ["team", "multiplayer", "collisions", "claims", "subagents"],
+  "source": {
+    "source": "git-subdir",
+    "url": "https://github.com/agentmash-dev/agentmash-cli.git",
+    "path": "cli/plugins/claude-code/marketplace/plugins/agentmash",
+    "ref": "v0.21.0"
+  }
+}
