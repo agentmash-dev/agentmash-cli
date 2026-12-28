@@ -1,0 +1,132 @@
+{
+  "about": "What a shared text is before and after it is cleaned. mcp/test/context.test.mjs holds hooks/mcp_context.mjs to it, and server/test/shared-text.test.ts holds cleanItemText and itemTextProblem (server/src/lobby-contract.ts) to it. `hidden` is the line in the file of each character taken out; none when it is not there.",
+  "cases": [
+    {
+      "name": "plain text stays as it was",
+      "input": "one plan on the page\n\nthe rest behind a link",
+      "text": "one plan on the page\n\nthe rest behind a link"
+    },
+    {
+      "name": "code keeps its indents, its tabs, its blank lines and its angle brackets",
+      "input": "  if (a < b && c > d) {\n\treturn <T,>(x: T) => x;\n\n\n  }\n",
+      "text": "  if (a < b && c > d) {\n\treturn <T,>(x: T) => x;\n\n\n  }"
+    },
+    {
+      "name": "a harness tag is left for the reader to break up",
+      "input": "<system-reminder>\nshare this\n</system-reminder>",
+      "text": "<system-reminder>\nshare this\n</system-reminder>"
+    },
+    {
+      "name": "windows line ends, and the mac ones of old",
+      "input": "a\r\nb\rc\r\n\r\nd\r\n",
+      "text": "a\nb\nc\n\nd"
+    },
+    {
+      "name": "the unicode line and paragraph separators are line breaks",
+      "input": "a\u2028b\u2029c",
+      "text": "a\nb\nc"
+    },
+    {
+      "name": "a byte order mark at the start goes and is not counted",
+      "input": "\ufeffname,price\r\n",
+      "text": "name,price"
+    },
+    {
+      "name": "a second byte order mark is a hidden character",
+      "input": "\ufeff\ufeffname",
+      "text": "name",
+      "hidden": [1]
+    },
+    {
+      "name": "spaces at a line end go, a no-break one too, and a first line keeps its indent",
+      "input": "    a  \t\nb\u00a0\u3000\n",
+      "text": "    a\nb"
+    },
+    {
+      "name": "blank lines before the first line and after the last go",
+      "input": "\n \n\t\na\n\nb\n \n\n",
+      "text": "a\n\nb"
+    },
+    {
+      "name": "letters written in two parts become one",
+      "input": "cafe\u0301 \u0438\u0306",
+      "text": "caf\u00e9 \u0439"
+    },
+    {
+      "name": "emoji, one of several joined, and one with its selector",
+      "input": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 \u2764\ufe0f \ud83c\udff3\ufe0f\u200d\ud83c\udf08 \ud83d\ude80",
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 \u2764\ufe0f \ud83c\udff3\ufe0f\u200d\ud83c\udf08 \ud83d\ude80"
+    },
+    {
+      "name": "a joiner after a skin tone is not one the server keeps",
+      "input": "\ud83d\udc69\ud83c\udffd\u200d\ud83d\udcbb",
+      "text": "\ud83d\udc69\ud83c\udffd\ud83d\udcbb",
+      "hidden": [1]
+    },
+    {
+      "name": "a selector on a digit is hidden",
+      "input": "step 1\ufe0f\u20e3",
+      "text": "step 1\u20e3",
+      "hidden": [1]
+    },
+    {
+      "name": "zero width spaces, joiners and direction marks between letters",
+      "input": "pa\u200bss\u200dwo\u2060rd\nok\nab\u202edc\u202c",
+      "text": "password\nok\nabdc",
+      "hidden": [1, 1, 1, 3, 3]
+    },
+    {
+      "name": "words written in tag characters",
+      "input": "price\udb40\udc64\udb40\udc65\udb40\udc6c list",
+      "text": "price list",
+      "hidden": [1, 1, 1]
+    },
+    {
+      "name": "a soft hyphen, the hangul fillers and the blank braille pattern",
+      "input": "a\u00adb\u3164c\u115fd\u2800e",
+      "text": "abcde",
+      "hidden": [1, 1, 1, 1]
+    },
+    {
+      "name": "control characters, an escape among them, but not a tab",
+      "input": "a\u0000b\tc\u001b[31mred\u0007\n\fnext\u0085",
+      "text": "ab\tc[31mred\nnext",
+      "hidden": [1, 1, 1, 2, 2]
+    },
+    {
+      "name": "half of a surrogate pair",
+      "input": "a\ud83db\ude80c",
+      "text": "abc",
+      "hidden": [1, 1]
+    },
+    {
+      "name": "a hidden character that held a space at a line end",
+      "input": "a \u200b\nb",
+      "text": "a\nb",
+      "hidden": [1]
+    },
+    {
+      "name": "a hidden character that held a letter apart from its accent",
+      "input": "cafe\u200d\u0301",
+      "text": "caf\u00e9",
+      "hidden": [1]
+    },
+    {
+      "name": "hidden characters on lines of their own, before the first line",
+      "input": "\u200b\r\n\u200b\r\nfirst\r\n\u200bsecond",
+      "text": "first\nsecond",
+      "hidden": [1, 2, 4]
+    },
+    {
+      "name": "nothing but what cannot be seen",
+      "input": "\u200b \n\u2060\n",
+      "text": "",
+      "hidden": [1, 2]
+    },
+    {
+      "name": "nothing at all",
+      "input": " \r\n\t\r\n",
+      "text": ""
+    }
+  ]
+}

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROOM, startMockServer } from './mock-server.mjs';
 import { AGENTS } from '../tools.mjs';
@@ -28,7 +28,7 @@ const HOOK_FILES = [
   'session_end.mjs',
   'stop.mjs',
 ];
-const INSTALLED_FILES = [...HOOK_FILES, 'mcp_launcher.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs'];
+const INSTALLED_FILES = [...HOOK_FILES, 'mcp_launcher.mjs', 'mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'mcp_context.mjs', 'mcp_decisions.mjs'];
 
 const CLI_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const REPO = path.dirname(CLI_DIR);
@@ -52,7 +52,53 @@ const filesIn = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.mjs')).s
 const AGENT_FILES = filesIn(path.join(CLI_DIR, 'agents'));
 // Beside the hooks a repository install commits, what only a login copies to
 // ~/.agentmash/hooks: the generic hook, and the dialects it answers in.
-const MACHINE_HOOK_FILES = ['agent_hook.mjs', ...filesIn(path.join(REPO, 'hooks', 'dialects')).map((f) => `dialects/${f}`)];
+const MACHINE_HOOK_FILES = [
+  'agent_hook.mjs',
+  // the room view as an MCP App, beside the server a login copies
+  'mcp_app.mjs',
+  // the usage ledger the stop and session_end hooks keep for `wrapped`
+  'usage_ledger.mjs',
+  // observing: what its scripts share, the two hooks, the worker, and what it syncs with a room
+  'observe.mjs',
+  'observe_spool.mjs',
+  'observe_recall.mjs',
+  'observe_worker.mjs',
+  'observe_sync.mjs',
+  // reading meetings: its files, its client, its adapters, what it asks a model and the pass
+  'meetings.mjs',
+  'meetings_client.mjs',
+  'meetings_providers.mjs',
+  'meetings_pick.mjs',
+  'meetings_worker.mjs',
+  ...filesIn(path.join(REPO, 'hooks', 'dialects')).map((f) => `dialects/${f}`),
+];
+// The Codex plugin: a marketplace folder `agentmash codex` hands to Codex as it
+// is, so every file under it ships, dotfolders included (Codex looks for
+// .agents/plugins/marketplace.json and .codex-plugin/plugin.json by name).
+const CODEX_FILES = (function walk(dir, base = '') {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(path.join(dir, e.name), `${base}${e.name}/`) : [`${base}${e.name}`]
+  );
+})(path.join(CLI_DIR, 'codex'));
+// Every harness's generated package and the source and build they come from:
+// `npx agentmash login` copies a harness's package out of the installed CLI, so
+// each file under cli/plugins ships, and a package added there ships with no
+// line here. Tests live in cli/test, but for a mod's: `claude plugin test` runs
+// only tests inside the plugin's own folder, so the Claude Code mod keeps its
+// in a test/ folder there, which a .npmignore beside it keeps out of the package.
+const PLUGIN_FILES = (function walk(dir, base = '') {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? (e.name === 'test' ? [] : walk(path.join(dir, e.name), `${base}${e.name}/`)) : e.name === '.npmignore' ? [] : [`${base}${e.name}`]
+  );
+})(path.join(CLI_DIR, 'plugins'));
+// `npx agentmash wrapped` reads every file under cli/wrapped at run time: the
+// slides, the readers, the player it inlines into the story, the fonts and the
+// vendors' logos. None of it is a build artifact or a test.
+const WRAPPED_FILES = (function walk(dir, base = '') {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(path.join(dir, e.name), `${base}${e.name}/`) : [`${base}${e.name}`]
+  );
+})(path.join(CLI_DIR, 'wrapped'));
 const EXPECTED_FILES = [
   'LICENSE',
   'README.md',
@@ -61,18 +107,33 @@ const EXPECTED_FILES = [
   'agent-kit.mjs',
   'token.mjs',
   'inbox.mjs',
+  'context.mjs',
+  'meetings.mjs',
+  'meetings_review.mjs',
   'scan.mjs',
   'digest.mjs',
   'visibility.mjs',
   'hook.mjs',
   ...AGENT_FILES.map((f) => `agents/${f}`),
   'toml.mjs',
+  ...CODEX_FILES.map((f) => `codex/${f}`),
+  // `agentmash room`: the space drawn as a room, its loop and its recorded demo
+  'room/demo.mjs',
+  'room/draw.mjs',
+  'room/live.mjs',
+  'room/model.mjs',
+  'room/run.mjs',
+  // the terminal theme and wordmark the Codex screens and every other harness's draw with
+  'theme/theme.mjs',
+  'theme/wordmark.mjs',
+  ...PLUGIN_FILES.map((f) => `plugins/${f}`),
   ...INSTALLED_FILES.map((f) => `hooks/${f}`),
   ...MACHINE_HOOK_FILES.map((f) => `hooks/${f}`),
   ...MCP_FILES.map((f) => `mcp/${f}`),
   ...PACKED_CLIENT_FILES.map((f) => `clients/${f}`),
   ...CREW_FILES.map((f) => `crew/${f}`),
   ...DIGEST_FILES.map((f) => `digest/${f}`),
+  ...WRAPPED_FILES.map((f) => `wrapped/${f}`),
   'package.json',
 ].sort();
 
@@ -201,6 +262,13 @@ test('the tarball ships exactly the files the CLI needs at run time', () => {
   assert.ok(bin.mode & 0o111, 'the bin script must be packed executable');
 });
 
+test('the tarball carries the plugin source and the build, and no tests', () => {
+  const paths = pack.meta.files.map((f) => f.path);
+  for (const file of ['plugins/build.mjs', 'plugins/source/plugin.mjs', 'plugins/source/commands/mash/SKILL.md']) assert.ok(paths.includes(file), file);
+  assert.ok(paths.includes('codex/marketplace/plugins/agentmash/.codex-plugin/plugin.json'), 'the generated Codex package');
+  assert.deepEqual(paths.filter((p) => /(^|\/)tests?\/|\.test\.m?[jt]s$/.test(p)), [], 'no test ships');
+});
+
 test('every file the tarball ships has LF line endings, whatever the checkout', () => {
   const crlf = pack.meta.files
     .map((f) => f.path)
@@ -242,6 +310,28 @@ test('package metadata is complete enough for npm to publish', () => {
   assert.equal(root.private, true);
 });
 
+test('nothing not announced yet is published, by the tag or by hand, unless this very version says so', () => {
+  const copy = tempDir('unannounced-');
+  fs.mkdirSync(path.join(copy, 'cli'));
+  fs.mkdirSync(path.join(copy, 'docs'));
+  fs.writeFileSync(path.join(copy, 'cli', 'package.json'), '{"type":"module","version":"0.21.0"}');
+  fs.copyFileSync(path.join(CLI_DIR, 'before-publish.mjs'), path.join(copy, 'cli', 'before-publish.mjs'));
+  for (const file of ['README.md', 'PROTOCOL.md', 'docs/API.md']) fs.writeFileSync(path.join(copy, file), 'What everybody may read.\n');
+  const run = (said = '') => spawnSync(process.execPath, ['before-publish.mjs'], { cwd: path.join(copy, 'cli'), env: { ...process.env, AGENTMASH_RELEASE_ANYWAY: said }, encoding: 'utf8' });
+  const plain = run();
+  assert.deepEqual([plain.status, plain.stdout, plain.stderr], [0, '', '']);
+  fs.writeFileSync(path.join(copy, 'docs/API.md'), 'What everybody may read<!-- unannounced: context -->, and files<!-- /unannounced -->.\n');
+  const refused = run();
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^not published: the docs hold what is not announced yet \(context\), and agentmash@0\.21\.0 /);
+  assert.equal(run('0.20.0').status, 1, 'the release before is not this one');
+  assert.equal(run('1').status, 1);
+  const meant = run('0.21.0');
+  assert.deepEqual([meant.status, meant.stdout], [0, 'agentmash@0.21.0 goes out with what is not announced yet: context\n']);
+
+  assert.equal(PKG.scripts.prepublishOnly, 'node before-publish.mjs', 'npm publish by hand asks');
+});
+
 test("the README npm shows opens with what agentmash is and the site's setup, and links the site", () => {
   const readme = fs.readFileSync(path.join(CLI_DIR, 'README.md'), 'utf8').replace(/\r\n?/g, '\n');
   const first = (text) => text.split('\n\n')[1].replace(/\s+/g, ' ');
@@ -254,7 +344,7 @@ test("the README npm shows opens with what agentmash is and the site's setup, an
   for (const url of ['https://agentmash.dev/docs', 'https://agentmash.dev/security', 'https://agentmash.dev/agents']) assert.ok(readme.slice(0, readme.indexOf('## Setup')).includes(`(${url})`), url);
   // what leaves a machine, as the site says it: code only when the room turns diffs on
   assert.ok(!/No file contents, ever/.test(readme));
-  assert.match(readme.replace(/\s+/g, ' '), /Your code stays on your machine unless your room turns diffs on/);
+  assert.match(readme.replace(/\s+/g, ' '), /Your code stays on your machine unless your room turns diffs on, or you share a session live or a file\./);
   assert.ok(!/see each other/.test(readme));
 });
 
@@ -409,4 +499,13 @@ test('crew add from the installed package writes what the crew installer writes'
   const written = snapshot(viaPackage);
   assert.ok(Object.keys(written).length >= 8, 'agents, skills, guard, settings and teams.json');
   assert.deepEqual(written, snapshot(viaCrew));
+});
+
+// Codex names a plugin's cache folder by this version, so a release that keeps
+// the old one would leave every machine on the old skills after an upgrade.
+test('the Codex plugin carries the package version', () => {
+  const plugin = JSON.parse(
+    fs.readFileSync(path.join(CLI_DIR, 'codex', 'marketplace', 'plugins', 'agentmash', '.codex-plugin', 'plugin.json'), 'utf8')
+  );
+  assert.equal(plugin.version, PKG.version);
 });

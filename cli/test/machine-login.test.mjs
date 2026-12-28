@@ -264,12 +264,11 @@ test('login signs the machine in and puts the hooks in Claude Code for every rep
     assert.match(result.stdout, /acme\/app/);
     assert.match(result.stdout, /restart any Claude Code session/);
     // what leaves the machine, said to whoever signs in, whichever agents they use
-    const { PROMPT_CHARS } = await import(pathToFileURL(path.join(CLI_DIR, '..', 'hooks', 'lib.mjs')).href);
     assert.match(
       result.stdout,
       new RegExp(
-        `what your agents send to a connected repository's room: the first ${PROMPT_CHARS} characters of each prompt, and the names\\n\\s+` +
-          'of the files and functions changed, which your teammates and their agents see\\. AGENTMASH_HINTS=0 keeps your prompts here\\.'
+        "what your agents send to a connected repository's room: the task your agent states when it claims work, and the names\\n\\s+" +
+          'of the files and functions changed, which your teammates and their agents see\\. Your prompts never reach our server\\.'
       )
     );
     assert.deepEqual(server.requests[0].body, { global: true, alias: os.userInfo().username });
@@ -284,7 +283,7 @@ test('login signs the machine in and puts the hooks in Claude Code for every rep
     }
     // The MCP server too, registered nowhere: a repository's launcher starts
     // this copy when it is newer than the one committed beside it.
-    for (const file of ['mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs']) {
+    for (const file of ['mcp_server.mjs', 'mcp_coordination.mjs', 'mcp_render.mjs', 'mcp_context.mjs', 'mcp_decisions.mjs']) {
       assert.ok(fs.existsSync(path.join(m.home, '.agentmash', 'hooks', file)), file);
     }
     assert.ok(!fs.existsSync(path.join(m.home, '.agentmash', 'hooks', 'mcp_launcher.mjs')), 'and no launcher: a login registers no server');

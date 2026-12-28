@@ -98,6 +98,8 @@ const e = {
   red: paint(errColour, 31),
   cyan: paint(errColour, 36),
 };
+/** What npx agentmash context (context.mjs) says its answers in too: `c` for stdout, `e` for stderr. */
+export const colours = { c, e };
 const say = (line = '') => console.error(line);
 
 /**
@@ -242,8 +244,11 @@ function lineTerminal(stream, out) {
       });
     },
     close() {
-      // read once and done: nothing keeps the command open after it
-      stream.destroy();
+      // read and done: nothing keeps the command open after it. On Windows the
+      // terminal is this process's own stdin, which cannot be opened again once
+      // it is destroyed, and a command may ask twice: it is only let go of
+      if (stream === process.stdin) stream.pause();
+      else stream.destroy();
       try {
         fs.closeSync(out);
       } catch {
@@ -253,18 +258,27 @@ function lineTerminal(stream, out) {
   };
 }
 
+/** What accept asks at the terminal. */
+const acceptWords = (id) => ({
+  question: `accept ${id}? only you can say yes to it, here at your own terminal.`,
+  yes: 'accept it',
+  no: 'leave it waiting',
+});
+
 /**
- * Whether the person says yes to accepting `id` at `terminal` (ownTerminal):
- * 'yes' when they typed the code shown there, 'no' when they typed anything
- * else, 'none' when nothing came in time. The code is said on that terminal
- * only, never on stdout or stderr.
+ * Whether the person says yes at `terminal` (ownTerminal), to accepting `id`
+ * or to what `words` ask: 'yes' when they typed the code shown there, 'no'
+ * when they typed anything else, 'none' when nothing came in time. The code is
+ * said on that terminal only, never on stdout or stderr. `words` are another
+ * command's own (npx agentmash context share): `{ question, yes, no }`, the
+ * question's lines, and what the code does and anything else does, as "send
+ * it" and "send nothing". What is left of a control character in them, from a
+ * file's name say, goes, so nothing can redraw what the person reads.
  */
-export async function confirmedAtTerminal(id, terminal, { timeoutMs = CONFIRM_MS, code = confirmCode() } = {}) {
+export async function confirmedAtTerminal(id, terminal, { timeoutMs = CONFIRM_MS, code = confirmCode(), words = acceptWords(id) } = {}) {
   try {
-    terminal.say(
-      `\n  accept ${id}? only you can say yes to it, here at your own terminal.\n` +
-        `  type ${code} and press enter to accept it, or anything else to leave it waiting: `
-    );
+    const question = words.question.replace(/(?!\n)[\u0000-\u001f\u007f-\u009f]/g, '').replace(/\n/g, '\n  ');
+    terminal.say(`\n  ${question}\n  type ${code} and press enter to ${words.yes}, or anything else to ${words.no}: `);
     const typed = await terminal.line(timeoutMs);
     if (typed === null) return 'none';
     return typed.trim().toLowerCase() === code ? 'yes' : 'no';
@@ -273,7 +287,7 @@ export async function confirmedAtTerminal(id, terminal, { timeoutMs = CONFIRM_MS
   }
 }
 
-class UsageError extends Error {}
+export class UsageError extends Error {}
 /** What fail() throws, for the command to say. */
 class Failure extends Error {}
 
@@ -281,12 +295,12 @@ class Failure extends Error {}
  * End the command with `message`: printed, and exit code 1, never by
  * process.exit() (see die in agentmash.mjs).
  */
-function fail(message) {
+export function fail(message) {
   throw new Failure(message);
 }
 
 /** Text a server or a teammate sent, safe to print on a line: no escape sequence or line break of its own. */
-const clean = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+export const clean = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
 
 /** A teammate's text as the start of it, on one line, for a list. */
 function preview(text, max = PREVIEW_CHARS) {
@@ -315,7 +329,7 @@ function deliveryLine(delivery) {
  * line kept, and no terminal escape sequence or other control character that
  * could hide part of it or move the cursor over it. Tabs and line breaks stay.
  */
-function printable(text) {
+export function printable(text) {
   return String(text ?? '')
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
@@ -395,7 +409,7 @@ export function askBody(args) {
 // ── the server ──────────────────────────────────────────────────────────────
 
 /** One request with the sign-in as a Bearer token and the room by its ref: { status, json, text }. Never throws. */
-async function call(room, method, pathAndQuery, body) {
+export async function call(room, method, pathAndQuery, body) {
   try {
     // Node gives each address a hostname resolves to 250 ms to connect, by
     // default; a server a continent away takes longer (see agentmash.mjs).
@@ -408,7 +422,7 @@ async function call(room, method, pathAndQuery, body) {
       method,
       headers: {
         authorization: `Bearer ${room.token}`,
-        'x-agentmash-room': room.ref,
+        ...(room.ref ? { 'x-agentmash-room': room.ref } : {}),
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         connection: 'close',
@@ -432,7 +446,7 @@ async function call(room, method, pathAndQuery, body) {
 }
 
 /** Why a request did not do what it was for, in words to act on. */
-function trouble(res, room, { id } = {}) {
+export function trouble(res, room, { id } = {}) {
   const code = typeof res.json?.code === 'string' ? res.json.code : '';
   const said = typeof res.json?.error === 'string' ? clean(res.json.error) : '';
   if (res.status === 0) return `could not reach ${room.server}\n        ${e.dim(clean(res.text))}`;
@@ -707,7 +721,7 @@ async function cancel(args, ctx) {
 const INBOX_ACTIONS = { show, accept, deny, cancel };
 
 /** Run one command, saying a failure the way token.mjs does. */
-async function guarded(usage, run) {
+export async function guarded(usage, run) {
   try {
     await run();
   } catch (err) {

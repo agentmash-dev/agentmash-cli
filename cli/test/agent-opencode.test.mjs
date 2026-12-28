@@ -3,7 +3,9 @@
 // which is JSONC and the person's. Every test runs in a home of its own
 // (fixtures/machine.mjs), with XDG_CONFIG_HOME inside it: nothing here may
 // touch a real ~/.config/opencode. What the plugin does once OpenCode runs it
-// is pinned in hooks/test/dialect-opencode.test.mjs.
+// is pinned in hooks/test/dialect-opencode.test.mjs. These tests are about
+// the OpenCode 1 plugin, so their machines have no package to offer
+// (agent-opencode-plugin.test.mjs has the OpenCode 2 plugin beside it).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,6 +50,7 @@ const mode = (file) => fs.statSync(file).mode & 0o777;
 /** A machine with OpenCode on it, set up the way a person leaves it (`config`: their global config, or none). */
 function withOpencode({ config = THEIRS, plugin = true, ...options } = {}) {
   const m = machine({ with: ['opencode'], scripts: OPENCODE, ...options });
+  m.env.AGENTMASH_PLUGINS_DIR = tempDir('agentmash-no-plugins-');
   const where = at(m);
   fs.mkdirSync(path.dirname(where.plugin), { recursive: true });
   if (plugin) fs.writeFileSync(where.theirPlugin, THEIR_PLUGIN);
@@ -117,6 +120,7 @@ test('login again is already connected and changes no byte; logout gives the per
 
 test('tools lists OpenCode with its version, and adds or removes it on its own; a config folder it made goes with it', async () => {
   const m = machine({ with: ['opencode'], scripts: OPENCODE, codex: false, cursor: false, copilot: false });
+  m.env.AGENTMASH_PLUGINS_DIR = tempDir('agentmash-no-plugins-');
   // OpenCode on the PATH, never run: no config folder yet, and XDG_CONFIG_HOME somewhere of the person's own
   const env = { ...m.env, XDG_CONFIG_HOME: path.join(m.home, 'xdg') };
   const dir = path.join(m.home, 'xdg', 'opencode');

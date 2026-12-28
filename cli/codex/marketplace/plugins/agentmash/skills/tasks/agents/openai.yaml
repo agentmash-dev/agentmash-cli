@@ -1,0 +1,4 @@
+# A person types this command. Codex does not offer it to the model on its own, which keeps its
+# description out of every turn.
+policy:
+  allow_implicit_invocation: false

@@ -1,6 +1,6 @@
 {
   "name": "agentmash",
-  "version": "0.14.0",
+  "version": "0.21.0",
   "description": "One app for your team’s AI coding agents: Claude Code, Codex, Cursor and more on your own logins, each told which files a teammate’s agent is changing",
   "keywords": [
     "claude-code",
@@ -37,17 +37,25 @@
     "agent-kit.mjs",
     "token.mjs",
     "inbox.mjs",
+    "context.mjs",
+    "meetings.mjs",
+    "meetings_review.mjs",
     "scan.mjs",
     "digest.mjs",
     "visibility.mjs",
     "hook.mjs",
     "agents/",
     "toml.mjs",
+    "codex/",
+    "room/",
+    "theme/",
+    "plugins/",
     "hooks/",
     "mcp/",
     "clients/",
     "crew/",
-    "digest/"
+    "digest/",
+    "wrapped/"
   ],
   "engines": {
     "node": ">=18.12.0"
@@ -58,6 +66,8 @@
   "scripts": {
     "sync-hooks": "node sync-hooks.mjs",
     "prepare": "node sync-hooks.mjs",
+    "prepublishOnly": "node before-publish.mjs",
+    "build:plugins": "node plugins/build.mjs",
     "test": "node --import tsx --test test/*.test.mjs"
   },
   "devDependencies": {

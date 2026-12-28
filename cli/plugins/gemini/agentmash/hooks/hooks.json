@@ -1,0 +1,71 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "^(write_file|replace)$",
+        "hooks": [
+          {
+            "name": "agentmash-pre-edit",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}agentmash.mjs\" agent_hook.mjs pre_edit --global --client gemini",
+            "description": "AgentMash: warns the agent before it edits a file a teammate's agent is in",
+            "timeout": 6000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "^(write_file|replace|run_shell_command)$",
+        "hooks": [
+          {
+            "name": "agentmash-post-edit",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}agentmash.mjs\" agent_hook.mjs post_edit --global --client gemini",
+            "description": "AgentMash: tells your team which files the agent changed",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "name": "agentmash-prompt",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}agentmash.mjs\" agent_hook.mjs prompt --global --client gemini",
+            "description": "AgentMash: tells your team what the agent is working on, and the agent who on the team is working near it",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "agentmash-session-start",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}agentmash.mjs\" agent_hook.mjs session_start --global --client gemini",
+            "description": "AgentMash: tells the agent who on the team is working on the same branch",
+            "timeout": 6000
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "name": "agentmash-session-end",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}agentmash.mjs\" agent_hook.mjs session_end --global --client gemini",
+            "description": "AgentMash: tells your team the agent's session has ended",
+            "timeout": 3000
+          }
+        ]
+      }
+    ]
+  }
+}

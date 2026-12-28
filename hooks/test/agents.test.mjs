@@ -159,7 +159,7 @@ test('Codex, signed in: an apply_patch is advised before it runs and reported af
     assert.equal(edit.git_branch, 'feat/login');
     const asked = events.find((e) => e.event_type === 'prompt');
     assert.equal(asked.tool, 'codex');
-    assert.equal(asked.task_hint, 'give the user a role');
+    assert.equal(asked.task_hint, null, 'never its words');
     assert.equal(edit.prompt_id ?? null, null, 'the edit came before the prompt was kept');
 
     const end = await runHook('session_end.mjs', codex.end(m.project, s), m.env, ['--global', '--client', 'codex', '--detach']);

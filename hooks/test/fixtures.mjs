@@ -7,7 +7,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SLOWNESS, timed, within } from '../../tools/test-timing.mjs';
 import { tempDir } from './tmp.mjs';
@@ -67,12 +67,20 @@ export const HOLDER = {
 
 /**
  * A room on a port of its own that records every request: /check answers
- * with `holders` (and `claims`) for the file asked about, or, with `hang`,
- * never; /events answers after `eventsDelayMs`.
+ * with `holders` (and `claims`) for the file asked about, and with
+ * `streamDiffs` that edits may carry their text, with `warnings` that it takes warning reports, or, with `hang`, never;
+ * /events answers after `eventsDelayMs`, or, with `hangEvents`, never, until `answerEvents()` (the requests already
+ * hung stay unanswered). `context`, given { path, session, again } of a
+ * request that asked for a context_note, gives the one to answer with, or null, also where the answer never goes out:
+ * the room has the note down as told all the same. `lobby` is what /api/v1/lobby/context says, and `team`, `check` and
+ * `events` what /team, /check and /events do, or a function that gives it each time: `{ status, json, after }`, answered
+ * only once the path `after` was asked for too, 'hang', never, or 'cut', broken off halfway through its body. With
+ * `connected` false no room has the repository.
  */
-export function startServer({ holders = [HOLDER], claims = [], eventsDelayMs = 0, hang = false } = {}) {
+export function startServer({ holders = [HOLDER], claims = [], eventsDelayMs = 0, hang = false, hangEvents = false, streamDiffs = false, warnings = false, context = null, lobby = null, team = null, check = null, events = null, connected = true } = {}) {
   const requests = [];
   const hung = new Set();
+  let eventsHang = hangEvents;
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -92,22 +100,49 @@ export function startServer({ holders = [HOLDER], claims = [], eventsDelayMs = 0
         source: req.headers['x-agentmash-developer-source'],
         body: parsed,
       });
-      const send = (status, json) => {
-        res.writeHead(status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(json));
+      const noted = () => {
+        const session = parsed?.context_for === true ? parsed.session_id : url.searchParams.get('context_for');
+        return context && session ? context({ path: url.pathname, session, again: url.searchParams.get('again') === '1' }) : null;
       };
-      if (url.pathname === '/api/lookup') return send(200, { room_ref: REF, developer: 'bob' });
+      const send = (status, json) => {
+        const note = noted();
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(note ? { ...json, context_note: note } : json));
+      };
+      const says = (what) => {
+        if (what === 'hang' || what === 'cut') {
+          noted();
+          if (what === 'hang') return hung.add(res);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.write('{"ok":true,', () => res.destroy());
+        }
+        if (what.after && !requests.some((r) => r.path === what.after)) return void (res.destroyed || setTimeout(says, 10, what).unref());
+        return send(what.status ?? 200, what.json);
+      };
+      const doing = (own) => (typeof own === 'function' ? own() : own);
+      if (url.pathname === '/api/lookup') return connected ? send(200, { room_ref: REF, developer: 'bob' }) : send(404, { code: 'not_connected' });
       if (url.pathname === '/check') {
         if (hang) return hung.add(res);
+        const own = doing(check);
+        if (own) return says(own);
         const file = url.searchParams.get('file_path');
         return send(200, {
           conflict: true,
           holders: holders.filter((h) => h.file_path === file),
           claims: claims.filter((c) => c.file_path === file),
+          ...(streamDiffs ? { stream_diffs: true } : {}),
+          // a server that counts impact takes warning reports (server/src/app.ts /check)
+          ...(warnings ? { warnings: true } : {}),
         });
       }
-      if (url.pathname === '/team') return send(200, { developers: [] });
+      if (url.pathname === '/team') {
+        const own = doing(team);
+        return says(typeof own === 'string' ? own : { json: { developers: [] }, ...own });
+      }
+      if (lobby && url.pathname === '/api/v1/lobby/context') return says(lobby);
       if (url.pathname === '/collisions') return send(200, { reconcile_mode: 'approve', collisions: [] });
+      if (url.pathname === '/events' && eventsHang) return hung.add(res);
+      if (url.pathname === '/events' && doing(events)) return says(doing(events));
       if (eventsDelayMs > 0) return setTimeout(() => send(201, { ok: true }), eventsDelayMs);
       return send(201, { ok: true });
     });
@@ -118,6 +153,7 @@ export function startServer({ holders = [HOLDER], claims = [], eventsDelayMs = 0
         port: server.address().port,
         url: `http://127.0.0.1:${server.address().port}`,
         requests,
+        answerEvents: () => (eventsHang = false),
         close: () =>
           new Promise((r) => {
             for (const res of hung) res.destroy();
@@ -130,6 +166,22 @@ export function startServer({ holders = [HOLDER], claims = [], eventsDelayMs = 0
 }
 
 /**
+ * `dir` made a git repository on `branch`, with `origin` its remote when
+ * given: one git can answer about, as a real checkout is (a .git folder of a
+ * HEAD and a config alone is no repository to git, and a file in it gets no
+ * answer, see gitIgnoreAnswers in lib.mjs). No global excludes file of
+ * whoever runs the tests is read in it.
+ */
+export function gitRepository(dir, branch, origin = null) {
+  const git = (...args) => execFileSync('git', args, { cwd: dir, env: baseEnv, stdio: 'ignore' });
+  git('init', '-q');
+  git('symbolic-ref', 'HEAD', `refs/heads/${branch}`);
+  if (origin) git('config', 'remote.origin.url', origin);
+  git('config', 'core.excludesFile', path.join(dir, '.git', 'no-excludes'));
+  return dir;
+}
+
+/**
  * A checkout of acme/app on feat/login, and a home: signed in to `port` with
  * `npx agentmash login`, or, with `committed`, a checkout that carries a room
  * of its own (`npx agentmash init`) and a home that never signed in.
@@ -137,9 +189,7 @@ export function startServer({ holders = [HOLDER], claims = [], eventsDelayMs = 0
 export function machine(port, { committed = false } = {}) {
   const home = tempDir('agentmash-agents-home-');
   const project = fs.realpathSync(tempDir('agentmash-agents-checkout-'));
-  fs.mkdirSync(path.join(project, '.git'));
-  fs.writeFileSync(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/feat/login\n');
-  fs.writeFileSync(path.join(project, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:acme/app.git\n');
+  gitRepository(project, 'feat/login', 'git@github.com:acme/app.git');
   fs.mkdirSync(path.join(project, 'src', 'models'), { recursive: true });
   fs.writeFileSync(path.join(project, 'src', 'models', 'user.ts'), 'export interface User { id: string }\n');
   if (committed) {

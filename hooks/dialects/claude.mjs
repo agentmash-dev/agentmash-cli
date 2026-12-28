@@ -45,6 +45,8 @@ export function parseClaudeShaped(event, input, { client = null, lib = null } = 
     end_reason: raw.reason,
     source: raw.source,
     stop_hook_active: raw.stop_hook_active,
+    // the agent's transcript, for the usage ledger at stop and session_end (agent_hook.mjs)
+    ...(typeof raw.transcript_path === 'string' ? { transcript_path: raw.transcript_path } : {}),
   };
   if (event === 'pre_edit' || event === 'post_edit') Object.assign(n, editOf(raw.tool_name, raw.tool_input, client, lib));
   return n;

@@ -1,0 +1,11 @@
+{
+  "name": "agentmash",
+  "version": "0.21.0",
+  "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+  "author": { "name": "agentmash" },
+  "homepage": "https://agentmash.dev",
+  "license": "MIT",
+  "keywords": ["agentmash", "team", "multiplayer", "collisions", "subagents", "orchestrate", "claims"],
+  "repository": "https://github.com/agentmash-dev/agentmash-cli",
+  "logo": "assets/logo.svg"
+}

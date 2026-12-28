@@ -234,6 +234,30 @@ test('a secret in claim_work’s task goes to the room masked, as a prompt’s d
   }
 });
 
+test('a resolution’s note and link, and a claim’s names, go with no secret in them', async () => {
+  const mock = await startMockServer();
+  const session = await connect({ port: mock.port });
+  const key = ['sk', '_live_', '51H', 'c'.repeat(30)].join('');
+  try {
+    await callText(session.client, 'mark_resolved', {
+      file_path: 'src/models/user.ts',
+      outcome: 'pr',
+      url: 'https://ci:s3cr3tpw99@ci.example.com/build?token=abcd1234efgh',
+      note: `kept both, rotated ${key}`,
+    });
+    const resolved = mock.requests.find((r) => r.method === 'POST' && r.path === '/resolutions');
+    assert.equal(resolved.body.note, 'kept both, rotated [hidden]');
+    assert.equal(resolved.body.url, 'https://ci:[hidden]@ci.example.com/build?token=[hidden]');
+    await callText(session.client, 'claim_work', { task: 'billing', paths: ['src/billing.ts'], symbols: ['chargeCard', key] });
+    const claimed = mock.requests.find((r) => r.method === 'POST' && r.path === '/claims');
+    assert.deepEqual(claimed.body.symbols, ['chargeCard']);
+    assert.ok(!JSON.stringify(mock.requests).includes(key), 'not in any request');
+  } finally {
+    await session.close();
+    await mock.close();
+  }
+});
+
 test('claim_work names an overlap and tells the agent to split the work', async () => {
   const mock = await startMockServer({ overlaps: [aliceClaim] });
   const session = await connect({ port: mock.port });
@@ -469,13 +493,26 @@ const EVERY_TOOL = {
   list_claims: {},
   get_collisions: {},
   mark_resolved: { file_path: 'src/models/user.ts', outcome: 'merged' },
+  recall_observations: { file: 'src/models/user.ts', about: 'soft deletes' },
   check_inbox: {},
   reply_to_teammate: { message_id: `msg_${'a'.repeat(22)}`, text: 'thanks, on it' },
+  mash_overview: {},
+  list_teammates: {},
+  invite_teammate: { github_handle: 'dana' },
+  ask_teammate: { to: 'dana', message: 'can you look at the login route?' },
   tasks_list: {},
   task_get: { task: 'T-1' },
   task_create: { title: 'tidy the export docs' },
   task_update: { task: 'T-1', status: 'done' },
   task_comment: { task: 'T-1', text: 'docs tidied' },
+  impact: {},
+  chat_read: {},
+  chat_post: { text: 'the login route is merged' },
+  share_context: { title: 'pricing-rules.md', to: ['dana'] },
+  shared_context: {},
+  review_decisions: {},
+  decisions: {},
+  why: { question: 'why is the login route a file of its own?' },
 };
 
 test('no tool answer names the room by its key', async () => {

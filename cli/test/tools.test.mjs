@@ -59,12 +59,10 @@ test('login connects every agent it finds, at user level, and says for each what
     assert.match(toml, /\[mcp_servers\.agentmash\]/);
     assert.doesNotMatch(fs.readFileSync(path.join(m.home, '.codex', 'config.toml'), 'utf8'), /trusted_hash/, 'approving is the person\'s to do, in /hooks');
 
-    // Cursor: hooks.json and mcp.json, theirs kept
-    const cursor = json(path.join(m.home, '.cursor', 'hooks.json'));
-    assert.equal(cursor.version, 1);
-    assert.deepEqual(cursor.hooks.afterFileEdit[0], THEIRS.cursorHooks.hooks.afterFileEdit[0]);
-    assert.deepEqual(cursor.hooks.preToolUse, [{ command: `node "${path.join(m.hookDir, 'cursor_hook.mjs')}" --global`, matcher: 'Write', timeout: 5 }]);
-    assert.ok(fs.existsSync(path.join(m.hookDir, 'cursor_hook.mjs')));
+    // Cursor: the agentmash plugin among its local plugins (agent-cursor.test.mjs has the rest), its own files as they were
+    assert.ok(fs.existsSync(path.join(m.home, '.cursor', 'plugins', 'local', 'agentmash', '.cursor-plugin', 'plugin.json')));
+    assert.deepEqual(json(path.join(m.home, '.cursor', 'hooks.json')), THEIRS.cursorHooks);
+    assert.ok(fs.existsSync(path.join(m.hookDir, 'cursor_hook.mjs')), 'the adapter the plugin runs');
     // the adapter from this checkout, not a copy bundled earlier and left behind
     assert.ok(fs.readFileSync(path.join(m.hookDir, 'cursor_hook.mjs')).equals(fs.readFileSync(path.join(CLI_DIR, '..', 'clients', 'cursor', 'after_file_edit.mjs'))));
     // and the generic hook any other agent runs, with every dialect it answers in
@@ -73,9 +71,7 @@ test('login connects every agent it finds, at user level, and says for each what
       fs.readdirSync(path.join(m.hookDir, 'dialects')).sort(),
       fs.readdirSync(path.join(CLI_DIR, '..', 'hooks', 'dialects')).filter((f) => f.endsWith('.mjs')).sort()
     );
-    const cursorMcp = json(path.join(m.home, '.cursor', 'mcp.json'));
-    assert.deepEqual(cursorMcp.mcpServers.sentry, THEIRS.cursorMcp.mcpServers.sentry);
-    assert.deepEqual(cursorMcp.mcpServers.agentmash, { command: 'node', args: [path.join(m.hookDir, 'mcp_server.mjs')] });
+    assert.deepEqual(json(path.join(m.home, '.cursor', 'mcp.json')), THEIRS.cursorMcp, 'the plugin carries the MCP server');
 
     // Copilot: one file of its own, PascalCase, and its MCP server for the CLI and for VS Code
     const copilot = json(path.join(m.home, '.copilot', 'hooks', 'agentmash.json'));
@@ -203,7 +199,7 @@ test('doctor on a signed-in machine checks each agent login connected, and wheth
     await run(['login', '--server', server.url, '--no-open'], m.env);
     const first = await run(['doctor'], m.env, m.home);
     assert.match(first.stdout, shownHere(/Codex: hooks in ~\/\.codex\/hooks\.json \(6 events\), not approved yet — open codex, type \/hooks, and approve agentmash/));
-    assert.match(first.stdout, shownHere(/Cursor: hooks in ~\/\.cursor\/hooks\.json \(4 events\) · MCP server registered/));
+    assert.match(first.stdout, shownHere(/Cursor: hooks in the agentmash plugin, ~\/\.cursor\/plugins\/local\/agentmash \(4 events\) · MCP server registered/));
     assert.match(first.stdout, shownHere(/GitHub Copilot: hooks in ~\/\.copilot\/hooks\/agentmash\.json/));
 
     // what Codex writes in config.toml once each of ours is approved in /hooks
@@ -223,9 +219,9 @@ test('doctor on a signed-in machine checks each agent login connected, and wheth
     const approved = await run(['doctor'], m.env, m.home);
     assert.match(approved.stdout, shownHere(/Codex: hooks in ~\/\.codex\/hooks\.json \(6 events\), approved in \/hooks · MCP server registered/));
 
-    fs.rmSync(path.join(m.hookDir, 'cursor_hook.mjs'));
+    fs.rmSync(path.join(m.hookDir, 'pre_tool_use.mjs'));
     const broken = await run(['doctor'], m.env, m.home);
-    assert.match(broken.stdout, /✗ Cursor: runs .*cursor_hook\.mjs, which does not exist — every call fails — run: npx agentmash login/);
+    assert.match(broken.stdout, /✗ Codex: runs .*pre_tool_use\.mjs, which does not exist — every call fails — run: npx agentmash login/);
     assert.equal(broken.code, 1);
   } finally {
     await server.close();
@@ -379,6 +375,8 @@ test('a file login writes keeps its mode, a symlinked one stays a symlink, and n
   const server = await startServer();
   try {
     const m = machine({ with: [] });
+    // Cursor in the form every login before its plugin wrote, straight into its own files, which is what this is about
+    m.env.AGENTMASH_PLUGINS_DIR = tempDir('agentmash-no-plugins-');
     fs.chmodSync(path.join(m.home, '.cursor', 'mcp.json'), 0o600);
     fs.chmodSync(codexConfig(m), 0o600);
     // ~/.cursor/hooks.json as stow or chezmoi leave it: a link into the person's dotfiles
@@ -579,6 +577,7 @@ test('the agents are the modules in agents/, each whole, in their order', () => 
       path.join(home, '.codex', 'config.toml'),
       path.join(home, '.cursor', 'hooks.json'),
       path.join(home, '.cursor', 'mcp.json'),
+      path.join(home, '.cursor', 'plugins', 'local', 'agentmash', '.cursor-plugin', 'plugin.json'),
       path.join(home, '.copilot', 'hooks', 'agentmash.json'),
       path.join(home, '.copilot', 'mcp-config.json'),
       path.join(home, 'Code', 'User', 'mcp.json'),

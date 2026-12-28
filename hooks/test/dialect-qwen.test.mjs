@@ -166,8 +166,8 @@ test("a prompt the person typed is reported as qwen's; a send that takes a tool'
     const typed = await hook('prompt', prompts.typed(m.project, s), m.env);
     nothing(typed, 'nobody at work: nothing added to the turn');
     const [asked] = (await eventsOf(server, 1, 6000)).map((r) => r.body);
-    // what the person typed, never the file contents Qwen Code read into the prompt
-    assert.deepEqual([asked.event_type, asked.tool, asked.task_hint], ['prompt', 'qwen', 'add a role to the user model @src/models/user.ts']);
+    // a prompt the person typed, never its words, nor the file contents Qwen Code read into it
+    assert.deepEqual([asked.event_type, asked.tool, asked.task_hint], ['prompt', 'qwen', null]);
     assert.ok(server.requests.some((r) => r.path === '/team'), 'the heads-up asked who is at work');
   } finally {
     await server.close();

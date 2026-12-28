@@ -106,9 +106,10 @@ export async function resolveCoordination(projectDir) {
 
 /**
  * @typedef {{ok: true, data: any, ms: number}
- *         | {ok: false, reason: FailureReason, detail: string, status?: number, code?: string, said?: string, ms: number}} Answer
+ *         | {ok: false, reason: FailureReason, detail: string, status?: number, code?: string, said?: string, link?: string, ms: number}} Answer
  *
  * `said` is the server's own sentence for a refusal, where it gave one, printable and short.
+ * `link` is where a plan's refusal says the plan is changed, where it gave one.
  */
 
 /** GET a JSON endpoint on the coordination server. Never throws. @returns {Promise<Answer>} */
@@ -192,7 +193,10 @@ export async function requestJson(coordination, pathAndQuery, { method = 'GET', 
     }
     const code = typeof json?.code === 'string' ? json.code.slice(0, 60) : '';
     const said = typeof json?.message === 'string' && json.message.trim() ? json.message.trim().slice(0, 400) : `HTTP 402${code ? ` ${code}` : ''}`;
-    return { ok: false, reason: 'plan', status: 402, code, detail: said, ms };
+    // where the server says the plan is changed (an invite's refusal carries the account's checkout beside the
+    // plans page): the link alone, for a tool that says the limit in a sentence of its own (invite_teammate)
+    const link = [json?.checkout_url, json?.upgrade_url].find((u) => typeof u === 'string' && /^https?:\/\/[^\s<>"'`]{1,500}$/.test(u));
+    return { ok: false, reason: 'plan', status: 402, code, detail: said, ...(link ? { link } : {}), ms };
   }
   if (!res.ok) {
     // the server's code and sentence, where it gave them: the inbox's refusals (a hop limit, a full inbox) say what to do

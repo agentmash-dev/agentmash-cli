@@ -20,7 +20,8 @@
 //
 // UserPromptSubmit carries userPromptSubmit.prompt. VS Code runs it before
 // every turn; the CLI ("prompt_submit") only for a message queued during a
-// run, never for a prompt typed at it, and reads nothing it prints.
+// run, never for a prompt typed at it, and reads nothing it prints. So
+// nothing is asked in the CLI that only a prompt could say (`unheard`).
 //
 // What Cline does with the answer decides what this says:
 //
@@ -104,6 +105,9 @@ function whereOf(input) {
   return { n, roots, base };
 }
 
+/** Whether the CLI sent it, by its own name for the event, or by the session it alone names. */
+const fromCli = (event, input) => input.hookName === HOOK_NAMES[event][1] || isObject(input.sessionContext);
+
 /** The workspace root a file is in (the innermost), else the base. */
 const rootOf = (file, roots, base) => roots.filter((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep)).sort((a, b) => b.length - a.length)[0] ?? base;
 
@@ -184,6 +188,7 @@ export function parseCline(event, input, { lib = null } = {}) {
   if (!isObject(input) || !HOOK_NAMES[event]) return null;
   if (typeof input.hookName === 'string' && input.hookName && !HOOK_NAMES[event].includes(input.hookName)) return null;
   const { n, roots, base } = whereOf(input);
+  if (fromCli(event, input)) n.unheard = true;
 
   if (event === 'prompt') {
     const prompt = input.userPromptSubmit?.prompt;

@@ -2,7 +2,10 @@
 // puts one hook of ours in ~/.gemini/config/hooks.json, after the person's,
 // and our MCP server in ~/.gemini/config/mcp_config.json; logout takes out
 // exactly that, so both files are byte for byte what they were. A plain
-// login leaves Antigravity out until it is asked for. Every test runs in a
+// login leaves Antigravity out until it is asked for. These tests are about
+// that direct form, which login still writes when the CLI carries no plugin
+// for Antigravity or agy does not install it, so their machines have no
+// plugins to offer (agent-antigravity-plugin.test.mjs has the plugin). Every test runs in a
 // home of its own (fixtures/machine.mjs), with agy replaced by a stand-in:
 // nothing here touches the real ~/.gemini.
 
@@ -13,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import antigravity, { HOOK_NAME, antigravityHooks } from '../agents/antigravity.mjs';
 import { CLI_DIR, OURS, json, machine as aMachine, md5, run, shownHere, startServer } from './fixtures/machine.mjs';
+import { tempDir } from './fixtures/tmp.mjs';
 
 /** The person's own hook, as they wrote it, in their own layout: four spaces, no newline at the end. */
 const THEIR_HOOKS =
@@ -29,6 +33,7 @@ function machine({ hooks = THEIR_HOOKS, mcp = THEIR_MCP, agy = true } = {}) {
     copilot: false,
     scripts: { agy: "if (process.argv[2] === '--version') console.log('1.2.16');" },
   });
+  m.env.AGENTMASH_PLUGINS_DIR = tempDir('agentmash-no-plugins-');
   const config = path.join(m.home, '.gemini', 'config');
   fs.mkdirSync(config, { recursive: true });
   if (agy) fs.mkdirSync(path.join(m.home, '.gemini', 'antigravity-cli'));

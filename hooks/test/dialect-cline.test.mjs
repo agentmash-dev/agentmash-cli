@@ -143,9 +143,10 @@ test("a prompt is reported as cline's, and the CLI's own reminders are not promp
 
     const prompts = (await eventsOf(server, 2)).map((r) => r.body).filter((e) => e.event_type === 'prompt');
     await new Promise((r) => setTimeout(r, 400));
-    assert.deepEqual(prompts.map((e) => [e.tool, e.task_hint]).sort(), [
-      ['cline', 'and keep the old ids'],
-      ['cline', 'give the user a role'],
+    // two prompts, each without its words (hooks/user_prompt_submit.mjs)
+    assert.deepEqual(prompts.map((e) => [e.tool, e.task_hint]), [
+      ['cline', null],
+      ['cline', null],
     ]);
     assert.equal(server.requests.filter((r) => r.path === '/events').length, 2, 'no reminder, no empty prompt');
   } finally {

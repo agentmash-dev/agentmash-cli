@@ -199,7 +199,7 @@ test("an edit is reported as Junie's once its file has changed, at the next edit
       ]
     );
     const asked = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([asked.tool, asked.task_hint, asked.git_branch], ['junie', 'give the user a role', 'feat/login']);
+    assert.deepEqual([asked.tool, asked.task_hint, asked.git_branch], ['junie', null, 'feat/login']);
     await new Promise((r) => setTimeout(r, 300));
     assert.ok(!server.requests.some((r) => r.path === '/events' && r.body?.file_path === 'src/index.ts'), 'the edit that changed nothing');
 

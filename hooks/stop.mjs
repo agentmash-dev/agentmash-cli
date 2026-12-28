@@ -16,14 +16,37 @@
 // had pushed. Every reconcile_mode the room may have is advice now; 'off'
 // still means say nothing.
 //
+// It also says the session's receipt: what agentmash counted for it, in one
+// sentence and at most three short lines (buildReceipt in lib.mjs), from the
+// impact API's session form. Here and not in session_end.mjs, because Stop is
+// the last moment anything we say is shown: Claude Code discards a SessionEnd
+// hook's systemMessage ("Claude Code discards their JSON output fields, such
+// as systemMessage", https://code.claude.com/docs/en/hooks, SessionEnd), and
+// the generic hook and Codex and Copilot run session_end.mjs in the
+// background, where nothing it prints is read. The server settles a session's
+// pending warnings when it ends, on its own.
+//
+// A warning settles up to ten minutes after it is given (steered, or
+// proceeded), so the receipt speaks only when the count of settled warnings
+// has grown since the last receipt this session, and says the whole session
+// so far each time. A warning still pending waits for a later turn's end.
+//
 // Guards:
 //   - once per collision per session: the key is file + developers, so the
 //     same overlap is not said at every turn's end.
 //   - stop_hook_active: Claude Code sets this when the agent is continuing
 //     because of a Stop hook (somebody else's); nothing is asked then.
-//   - a session that has changed no file yet: nothing is asked either.
+//   - a session that has changed no file yet: no overlap is asked about. Its
+//     receipt is asked about only when the session was warned before an edit
+//     (it may have steered clear of the file and edited nothing), and only on
+//     a machine signed in to the same server, since the route reads a person's
+//     sign-in and never a room key.
+//   - both questions go out together under the advisory budget, so the turn
+//     waits for the slower one, not their sum.
 //   - the same fail-open contract as every other hook: unreachable, slow, or
-//     odd server → exit 0, say nothing, the agent finishes normally.
+//     odd server → exit 0, say nothing, the agent finishes normally. A server
+//     that answers 404 (it counts no impact), 401, or an example (`stub`)
+//     gets no receipt either.
 
 import {
   ADVISORY_TIMEOUT_MS,
@@ -59,6 +82,9 @@ async function main() {
   if (lib.ranByDroid?.(input, CLIENT)) return null;
   // and the Copilot CLI, when it loaded Claude Code's hooks beside its own: those report it (see ranByCopilotCli)
   if (lib.ranByCopilotCli?.(parsed, CLIENT)) return null;
+  // the session's token counts so far, into this machine's usage ledger, room or no room (usage_ledger.mjs);
+  // a hooks folder from before the ledger has no such file, and keeps none
+  if (input) await import('./usage_ledger.mjs').then((ledger) => ledger.recordUsage(input, { client: CLIENT }), () => null);
   if (!input || input.stop_hook_active === true) return null;
 
   const sessionId = input.session_id || 'unknown';
@@ -70,7 +96,14 @@ async function main() {
   // agent changed. A file the working tree had changed before it, or by hand
   // between prompts, is not this session's doing, and is not asked about on
   // its own. A lib.mjs from before that list asks at every turn, as it did.
-  if (lib.readTouched && lib.readTouched(sessionId).size === 0) return null;
+  const touched = lib.readTouched ? lib.readTouched(sessionId).size > 0 : true;
+  // The receipt, for a session that was warned before an edit (pre_tool_use
+  // keeps each file it advised on in `advised`) or that changed a file: one
+  // that did neither has nothing counted to say. A lib.mjs from before the
+  // receipt has neither function, and asks nothing.
+  const warned = Object.keys(readSessionCache(sessionId).advised ?? {}).length > 0;
+  const receipt = typeof lib.askSessionImpact === 'function' && typeof lib.buildReceipt === 'function' && (touched || warned);
+  if (!touched && !receipt) return null;
 
   const projectDir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
   const config = await resolveConfig(projectDir, { global: GLOBAL, client: CLIENT });
@@ -81,6 +114,40 @@ async function main() {
     armExitGuard(config.advisoryTimeoutMs + EXIT_GUARD_SLACK_MS);
   }
 
+  const [overlap, said] = await Promise.all([
+    touched ? overlapNote(input, config, sessionId, projectDir) : null,
+    receipt ? receiptNote(config, sessionId) : null,
+  ]);
+  // what the receipt said is kept after both are done, from the cache as it is now: overlapNote writes it too
+  if (said) {
+    const cache = readSessionCache(sessionId);
+    cache.receipt_settled = said.settled;
+    writeSessionCache(sessionId, cache);
+  }
+  const note = [overlap, said?.text].filter(Boolean).join('\n\n');
+  if (!note) return null;
+  // systemMessage is shown to the person and decides nothing: no `decision`,
+  // so the turn ends as it was going to.
+  return { systemMessage: note };
+}
+
+/**
+ * The session's receipt, when its count of settled warnings grew since the
+ * last one said: `{ text, settled }`, or null. Anything the server says but a
+ * live session answer is silence (askSessionImpact).
+ */
+async function receiptNote(config, sessionId) {
+  const answer = await lib.askSessionImpact(config, sessionId, { timeoutMs: config.advisoryTimeoutMs });
+  if (!answer) return null;
+  const settled = lib.receiptSettled?.(answer) ?? 0;
+  const before = Number(readSessionCache(sessionId).receipt_settled) || 0;
+  if (settled <= before) return null;
+  const text = lib.buildReceipt(answer, { you: lib.readUserLogin?.()?.login || null });
+  return text ? { text, settled } : null;
+}
+
+/** The overlap note for a session that changed files, said once per collision, or null. */
+async function overlapNote(input, config, sessionId, projectDir) {
   const developer = getDeveloper(config, input.cwd);
   // advisory=1: this hook only advises, so the server may say what the room's
   // reconcile mode is. To a hook that does not say so, one from before, which
@@ -131,10 +198,7 @@ async function main() {
   for (const c of fresh) prompted[c.key] = Date.now();
   cache.reconcile_prompted = prompted;
   writeSessionCache(sessionId, cache);
-
-  // systemMessage is shown to the person and decides nothing: no `decision`,
-  // so the turn ends as it was going to.
-  return { systemMessage: note };
+  return note;
 }
 
 main()

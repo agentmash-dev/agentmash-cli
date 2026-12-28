@@ -245,7 +245,7 @@ test("the heads-up is context the model reads, under Droid's own event names; pr
 
     const events = (await eventsOf(server, 2, 6000)).map((r) => r.body);
     const reported = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([reported.tool, reported.task_hint, reported.session_id], ['droid', 'fix the role check', s]);
+    assert.deepEqual([reported.tool, reported.task_hint, reported.session_id], ['droid', null, s]);
     const end = events.find((e) => e.event_type === 'session_end');
     assert.deepEqual([end.tool, end.end_reason, end.session_id], ['droid', 'prompt_input_exit', s]);
   } finally {

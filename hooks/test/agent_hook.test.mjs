@@ -267,7 +267,8 @@ test('reports go to the background at once and reach the room as the agent: an e
       ['acme:Edit', 'src/models/user.ts', '+2/-1 lines', 'bob', 'feat/login']
     );
     const asked = events.find((e) => e.event_type === 'prompt');
-    assert.deepEqual([asked.tool, asked.task_hint], ['acme', 'give the user a role']);
+    // that a prompt came, never its words (hooks/user_prompt_submit.mjs)
+    assert.deepEqual([asked.tool, asked.task_hint], ['acme', null]);
     const ended = events.find((e) => e.event_type === 'session_end');
     assert.deepEqual([ended.tool, ended.end_reason], ['acme', 'exit']);
 
@@ -346,10 +347,13 @@ test('a room that is down or never answers, and a script that hangs or crashes, 
   const hung = await startServer({ hang: true });
   const h = machine(hung.port);
   try {
-    const env = { ...h.env, AGENTMASH_TIMEOUT_MS: '600' };
+    // The budget stretches with the machine, as the limits below do: on CI's busy runner a hook given 600 ms
+    // had spent them before its question left, and the test then found a room that was never asked.
+    const budget = within(600);
+    const env = { ...h.env, AGENTMASH_TIMEOUT_MS: String(budget) };
     const slow = await hook('pre_edit', normalEdit(h, session()), env, deny);
     assert.deepEqual([slow.code, slow.stdout], [0, GO_ON]);
-    assert.ok(slow.elapsed < within(600 + 250 + 400 + 500), `${slow.elapsed}ms`);
+    assert.ok(slow.elapsed < budget + within(250 + 400 + 500), `${slow.elapsed}ms`);
     assert.ok(hung.requests.some((r) => r.path === '/check'), 'it did ask');
     // and the default budget, as an agent gets it
     const json = await hook('pre_edit', normalEdit(h, session()), h.env, ['--global', '--client', 'acme', '--dialect', 'json']);

@@ -183,8 +183,8 @@ test("reports go to the background at once and reach the room as goose's: an edi
     assert.ok(edits.every((e) => e.developer === 'bob' && e.git_branch === 'feat/login'));
     const prompts = events.filter((e) => e.event_type === 'prompt');
     assert.deepEqual(prompts.map((p) => [p.tool, p.session_id, p.task_hint]).sort(), [
-      ['goose', other, 'add soft deletes'],
-      ['goose', s, 'give the user a role'],
+      ['goose', other, null],
+      ['goose', s, null],
     ].sort());
     const ended = events.find((e) => e.event_type === 'session_end');
     assert.deepEqual([ended.tool, ended.session_id], ['goose', s]);
@@ -219,7 +219,7 @@ test("a shell command's changes are found in the working tree after it, and repo
     const events = (await eventsOf(server, 2)).map((r) => r.body);
     const edit = events.find((e) => e.event_type === 'edit');
     assert.ok(edit, JSON.stringify(events));
-    assert.deepEqual([edit.tool, edit.file_path, edit.session_id, edit.task_hint], ['goose:Bash', 'src/models/user.ts', s, 'rename id']);
+    assert.deepEqual([edit.tool, edit.file_path, edit.session_id, edit.task_hint], ['goose:Bash', 'src/models/user.ts', s, null]);
   } finally {
     await server.close();
   }

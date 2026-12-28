@@ -210,12 +210,12 @@ function answerOf(result) {
 
 const writes = (lobby) => lobby.requests.filter((r) => r.method !== 'GET');
 
-test('the five task tools sit beside the ten: strict, two that read, three that write and delete nothing, none named for deleting', async () => {
+test('the five task tools sit beside the twenty-three: strict, two that read, three that write and delete nothing, none named for deleting', async () => {
   const lobby = await startLobby();
   const client = await connect(lobby.url);
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 15);
+    assert.equal(tools.length, 28);
     const shown = tools.filter((t) => TASK_TOOLS.includes(t.name));
     assert.deepEqual(shown.map((t) => t.name).sort(), TASK_TOOLS);
     for (const tool of shown) {
@@ -232,10 +232,9 @@ test('the five task tools sit beside the ten: strict, two that read, three that 
     assert.deepEqual(shown.find((t) => t.name === 'task_comment').inputSchema.required.sort(), ['task', 'text']);
     assert.ok(!tools.some((t) => /delete|remove/.test(t.name)), 'no tool deletes');
     const instructions = client.getInstructions();
-    assert.match(instructions, /tasks_list,\s+task_get, task_create, task_update and task_comment read and change them/);
-    assert.match(instructions, /work on a task only when the person you work for asks you to/);
-    assert.match(instructions, /Agents don't delete tasks\./);
-    assert.match(instructions, /check_inbox,\s+tasks_list and task_get only read/);
+    assert.match(instructions, /tasks_list, task_get, task_create, task_update and task_comment read and change the space's tasks/);
+    assert.match(instructions, /Work on a task\s+only when the person you work for asks you to/);
+    // which tools only read is in each tool's annotations (readOnlyHint, checked above), not repeated in the instructions
     assert.equal(lobby.requests.length, 0, 'listing asks the server nothing');
   } finally {
     await client.close();
@@ -243,15 +242,15 @@ test('the five task tools sit beside the ten: strict, two that read, three that 
   }
 });
 
-test('an agent the lobby gave its own task tools is shown the ten alone, and a call to one of the five sends it there', async () => {
+test('an agent the lobby gave its own task tools is shown the twenty-three alone, and a call to one of the five sends it there', async () => {
   const lobby = await startLobby();
   const client = await connect(lobby.url, { env: { AGENTMASH_LOBBY_TEAM_TOOLS: '1' } });
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 23);
     assert.ok(!tools.some((t) => TASK_TOOLS.includes(t.name)));
     assert.doesNotMatch(client.getInstructions(), /tasks_list|task_update/);
-    assert.match(client.getInstructions(), /get_collisions and check_inbox only\s+read/);
+    assert.match(client.getInstructions(), /never read a failure as "nobody is working"\.$/, 'the rules for every tool still close them');
     const sent = await call(client, 'task_create', { title: 'Tidy the export docs' });
     assert.equal(sent.isError, true);
     assert.match(sent.text, /lobby_team's tasks_list, task_get, task_create, task_update and task_comment\): use those/);
@@ -335,6 +334,27 @@ test('every task call goes with the sign-in alone, and a write names the agent f
   } finally {
     await editor.close();
     await other.close();
+  }
+});
+
+test('a write names the session the app started its agent in, also where Claude Code keeps one of its own, and that one outside the app', async () => {
+  const config = tempDir('agentmash-tasks-claude-');
+  fs.mkdirSync(path.join(config, 'sessions'));
+  // the file Claude Code keeps for the process that started the server, which is this one
+  fs.writeFileSync(path.join(config, 'sessions', `${process.pid}.json`), JSON.stringify({ sessionId: 'claude-own' }));
+  for (const [env, session] of [[{ AGENTMASH_LOBBY_SESSION: SESSION }, SESSION], [{}, 'claude-own']]) {
+    const lobby = await startLobby({ tasks: [task(7)] });
+    const client = await connect(lobby.url, { env: { CLAUDE_CONFIG_DIR: config, ...env } });
+    try {
+      answerOf(await call(client, 'task_update', { task: 'T-7', status: 'in_progress', ...(env.AGENTMASH_LOBBY_SESSION ? { assign: ['me'] } : {}) }));
+      const [patch] = writes(lobby);
+      assert.equal(patch.session, session);
+      // the server lets an agent put on a task only the session that writes
+      for (const on of patch.body.assign ?? []) assert.equal(on.session_id, patch.session);
+    } finally {
+      await client.close();
+      await lobby.close();
+    }
   }
 });
 
@@ -645,4 +665,53 @@ test('taskPace: 20 tasks and 120 changes in ten minutes, 60 calls a minute, on a
 
 test('the note an answer starts with is the lobby’s, word for word', () => {
   assert.equal(TRACKER_DATA_NOTE, NOTE);
+});
+
+// What an agent writes in a task may quote what it was looking at: a key in a
+// config, a token in a log. Everyone in the space reads a task, so its secrets
+// are masked before it leaves the machine. Put together from parts, so no
+// scanner reads one as a key.
+test('a task’s title, text, labels and comments go with their secrets masked', async () => {
+  const github = ['ghp', '_', 'Gh7'.repeat(12)].join('');
+  const stripe = ['sk', '_live_', 'Zx8'.repeat(10)].join('');
+  const lobby = await startLobby({ tasks: [task(7)] });
+  const client = await connect(lobby.url);
+  try {
+    answerOf(await call(client, 'task_create', { title: `rotate ${github}`, description: `the old key:\n${stripe}\nthen redeploy`, labels: ['ops', stripe] }));
+    answerOf(await call(client, 'task_update', { task: 'T-7', description: `DB_PASSWORD=hunter22hunter22 in prod` }));
+    answerOf(await call(client, 'task_comment', { task: 'T-7', text: `used ${github} for now` }));
+    const [create, update, comment] = writes(lobby);
+    assert.deepEqual([create.body.title, create.body.description, create.body.labels], ['rotate [hidden]', 'the old key:\n[hidden]\nthen redeploy', ['ops', '[hidden]']]);
+    assert.equal(update.body.description, 'DB_PASSWORD=[hidden] in prod');
+    assert.equal(comment.body.text, 'used [hidden] for now');
+    assert.ok(!JSON.stringify(lobby.requests).includes('Gh7Gh7') && !JSON.stringify(lobby.requests).includes('Zx8Zx8'));
+  } finally {
+    await client.close();
+    await lobby.close();
+  }
+});
+
+test('a write says the session it is made in wherever one is known, and "me" stays an agent the lobby runs', async () => {
+  const lobby = await startLobby({ tasks: [task(7)] });
+  const config = tempDir('agentmash-tasks-claude-');
+  fs.mkdirSync(path.join(config, 'sessions'));
+  // the file Claude Code keeps for the process that started the server, which here is this one
+  fs.writeFileSync(path.join(config, 'sessions', `${process.pid}.json`), JSON.stringify({ sessionId: '5f2c7a10-9d1e-4c0b-8a55-0e6f1b2c3d4e' }));
+  const claude = await connect(lobby.url, { env: { CLAUDE_CONFIG_DIR: config } });
+  const codex = await connect(lobby.url, { name: 'codex-mcp-client' });
+  try {
+    answerOf(await call(claude, 'task_update', { task: 'T-7', status: 'in_progress' }));
+    assert.deepEqual([writes(lobby)[0].agent, writes(lobby)[0].session], ['claude', '5f2c7a10-9d1e-4c0b-8a55-0e6f1b2c3d4e']);
+    const _meta = { 'x-codex-turn-metadata': { session_id: '019f-codex-session' } };
+    await codex.callTool({ name: 'task_comment', arguments: { task: 'T-7', text: 'done' }, _meta });
+    assert.deepEqual([writes(lobby)[1].agent, writes(lobby)[1].session], ['codex', '019f-codex-session']);
+
+    const me = await call(claude, 'task_update', { task: 'T-7', assign: ['me'] });
+    assert.equal(me.isError, true, 'the lobby does not run this agent, so there is no "me" to put on a task');
+    assert.equal(writes(lobby).length, 2);
+  } finally {
+    await claude.close();
+    await codex.close();
+    await lobby.close();
+  }
 });

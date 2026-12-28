@@ -1,0 +1,4 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": { "agentmash": { "type": "stdio", "command": "node", "args": ["${PLUGIN_ROOT}/scripts/agentmash.mjs", "mcp_server.mjs"] } }
+}

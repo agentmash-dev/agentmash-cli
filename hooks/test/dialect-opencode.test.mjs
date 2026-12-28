@@ -169,7 +169,7 @@ test("the room hears OpenCode's edits, prompts and sessions as OpenCode's, and a
       ].sort()
     );
     const prompts = events.filter((e) => e.event_type === 'prompt');
-    assert.deepEqual(prompts.map((e) => [e.tool, e.task_hint, e.session_id]), [['opencode', 'give the user a role', top]], 'what was typed, and nothing OpenCode added');
+    assert.deepEqual(prompts.map((e) => [e.tool, e.task_hint, e.session_id]), [['opencode', null, top]], 'a prompt, never its words');
     assert.ok(edits.every((e) => e.developer === 'bob' && e.git_branch === 'feat/login'));
 
     // a session deleted ends; OpenCode closing ends what is still open, the deleted one not twice
@@ -181,7 +181,7 @@ test("the room hears OpenCode's edits, prompts and sessions as OpenCode's, and a
     const all = (await eventsOf(server, 8, 8000)).map((r) => r.body);
     const ends = all.filter((e) => e.event_type === 'session_end');
     assert.deepEqual(ends.map((e) => [e.tool, e.session_id, e.end_reason]).sort(), [['opencode', other, 'exit'], ['opencode', top, 'other']].sort());
-    assert.ok(all.some((e) => e.event_type === 'prompt' && e.session_id === other && e.task_hint === 'and an email'), 'OpenCode 1.0.0 named the session only in the message');
+    assert.ok(all.some((e) => e.event_type === 'prompt' && e.session_id === other && e.task_hint === null), 'OpenCode 1.0.0 named the session only in the message');
   } finally {
     await server.close();
   }

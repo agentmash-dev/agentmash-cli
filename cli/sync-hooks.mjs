@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Copy the files the published package has to carry into the CLI package: the
 // hook scripts it installs, with the MCP launcher and the server it starts and
-// the generic hook other agents run (with every dialect it answers in),
-// the other protocol clients it installs, mcp/server.mjs, the vendored
+// the generic hook other agents run (with every dialect it answers in) and
+// observing's scripts, the other protocol clients it installs, mcp/server.mjs, the vendored
 // crew `agentmash crew` installs from, and the digest `agentmash digest` runs.
 //
 // `files` in package.json cannot reach outside the package directory, so the
@@ -113,9 +113,28 @@ const sets = [
       'mcp_server.mjs',
       'mcp_coordination.mjs',
       'mcp_render.mjs',
+      'mcp_context.mjs',
+      'mcp_decisions.mjs',
+      // the room view as an MCP App, generated from cli/plugins/mcp-app; the server runs text-only without it
+      'mcp_app.mjs',
       // the generic hook any agent with hooks runs, and the answers it gives, at user level only
       'agent_hook.mjs',
       ...dialectFiles(),
+      // the token counts the stop and session_end hooks keep on this machine for `wrapped`, at user level only
+      'usage_ledger.mjs',
+      // observing: what its two hooks and its worker share, then each of them, and what the worker
+      // syncs with a room that shares, at user level only
+      'observe.mjs',
+      'observe_spool.mjs',
+      'observe_worker.mjs',
+      'observe_recall.mjs',
+      'observe_sync.mjs',
+      // reading meetings: its files, its client, its adapters, what it asks a model and the pass, at user level only
+      'meetings.mjs',
+      'meetings_client.mjs',
+      'meetings_providers.mjs',
+      'meetings_pick.mjs',
+      'meetings_worker.mjs',
     ],
   },
   { dir: 'mcp', files: ['server.mjs'] },

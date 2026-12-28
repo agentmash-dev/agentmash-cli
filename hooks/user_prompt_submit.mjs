@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// AgentMash UserPromptSubmit hook, the report: tell the room about the prompt
-// (it is what every teammate's agent and the live view will see this
-// developer working on), and keep it as the prompt this session's next edits
-// are for.
+// AgentMash UserPromptSubmit hook, the report: tell the room a prompt was
+// given (its id and time, never its words), and keep it here, on this
+// machine only, as the prompt this session's next edits are for.
 //
 // Registered async, in a repository install and in the one `npx agentmash
 // login` makes alike: Claude Code does not wait for it, and what an async hook
@@ -12,7 +11,9 @@
 //
 // It also looks at the working tree, for the files no edit hook reported:
 // at a session's first prompt, work that was already uncommitted, and after
-// that, whatever changed between prompts (see catchUp below).
+// that, whatever changed between prompts (see catchUp below). And once a day,
+// after its report, it empties the notes sessions left unsaid on this machine
+// (emptyKeptNotes in lib.mjs).
 
 import {
   armExitGuard,
@@ -138,6 +139,9 @@ async function branchWork(config, projectDir, sessionId, developer) {
   ]);
 }
 
+/** Whether this run is the hook that speaks for the session, once that is known. */
+let speaks = false;
+
 async function main() {
   const raw = await readStdin();
   // A host that waits for every hook (Codex, Copilot) runs a report with
@@ -157,6 +161,9 @@ async function main() {
   if (lib.ranByDroid?.(input, CLIENT)) return;
   // and the Copilot CLI, when it loaded Claude Code's hooks beside its own: those report it (see ranByCopilotCli)
   if (lib.ranByCopilotCli?.(parsed, CLIENT)) return;
+  // A pass over the meeting notes of a person who connected a note-taker, in the background, when one is due. Only the
+  // copy login installs has the files, so it starts here, before the return below for a repository with its own install.
+  if (GLOBAL) await import('./meetings.mjs').then((m) => m.startPass()).catch(() => {});
   // Only what the developer wrote. A turn Claude Code sent on its own (a
   // background task's notification, another session's message, a CI event, a
   // wakeup) comes back empty: nothing is cached, so the edits after it keep
@@ -173,12 +180,15 @@ async function main() {
       : typeof input?.user_prompt === 'string'
         ? input.user_prompt
         : '');
+  const projectDir = process.env.CLAUDE_PROJECT_DIR || input?.cwd || process.cwd();
   // And a secret pasted into it is masked, before it is cut too: what is kept
-  // here is what every edit after it reports (redactSecrets in lib.mjs).
+  // here is what every edit after it reports (redactSecrets in lib.mjs). The
+  // repository's own secrets among them, by their value in its .env files,
+  // which the mask is told of here: the config that names them is read later.
+  lib.ownSecretsIn?.(projectDir);
   const hint = truncate(lib.redactSecrets?.(typed) ?? typed, PROMPT_CHARS);
 
   const sessionId = input?.session_id || 'unknown';
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || input?.cwd || process.cwd();
   // Installed by `npx agentmash login` and working in a repository that has
   // its own install, this hook runs beside the repository's for every prompt.
   // That one reports the prompt, so it keeps it: a second writer would put an
@@ -186,6 +196,7 @@ async function main() {
   // edit after it would name a prompt the room never heard. resolveConfig
   // turns this hook away there in any case; it just leaves before writing.
   if (GLOBAL && !CLIENT && lib.hasRepoInstall?.(projectDir)) return;
+  speaks = true;
 
   // A turn nobody typed is still a moment the working tree can have moved:
   // a background command's notification comes right after its files were
@@ -222,6 +233,10 @@ async function main() {
   holdExitGuard(config.reportTimeoutMs);
 
   const developer = getDeveloper(config, input?.cwd);
+  // What teammates shared and this session has not heard of comes back with
+  // the answer, and is kept for the next hook its agent hears (keepContextNote
+  // in lib.mjs): before the turn's first command or edit, or at the next prompt.
+  const asks = lib.asksContext?.({ config, sessionId: input?.session_id, agentId: input?.agent_id, client: CLIENT, at: 'later' }) === true;
   await Promise.all([
     report(
       config,
@@ -233,16 +248,22 @@ async function main() {
         tool: lib.clientTool?.(CLIENT, null) ?? null,
         file_path: null,
         git_branch: getGitBranch(input?.cwd || projectDir),
-        // AGENTMASH_HINTS=0 still reports that this developer is working — it
-        // withholds only what they are working on, which is the verbatim prompt.
-        task_hint: config.shareHints ? hint : null,
+        // Never the prompt's words: what a developer asks their agent stays on
+        // this machine (Damir's decision of 2026-12-05). Teammates see what the
+        // agent said it is doing in its claim instead (claim_work), and the
+        // room drops a hint an older hook still sends. The event goes all the
+        // same: it says this developer is at work, and when.
+        task_hint: null,
         // Random, so it says which edits this prompt caused and nothing about
-        // what it says: it goes with hints off too.
+        // what it says.
         prompt_id: promptId,
         timestamp: new Date().toISOString(),
+        ...(asks ? { context_for: true } : {}),
       },
       projectDir
-    ),
+    ).then((answer) => {
+      if (asks) lib.keepContextNote(sessionId, answer);
+    }),
     // alongside the report, so the hook is done as soon as the slower of these
     catchUp(input, config, projectDir, sessionId, developer),
     branchWork(config, projectDir, sessionId, developer),
@@ -251,4 +272,6 @@ async function main() {
 
 main()
   .catch(() => {})
+  // whatever became of the report, and in a room or not: the notes are this machine's
+  .then(() => speaks && lib.emptyKeptNotes?.())
   .finally(finish);

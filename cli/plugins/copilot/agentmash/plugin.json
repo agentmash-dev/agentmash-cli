@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agentmash",
+  "version": "0.21.0",
+  "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+  "author": { "name": "agentmash", "url": "https://agentmash.dev" },
+  "homepage": "https://agentmash.dev",
+  "license": "MIT",
+  "keywords": ["agentmash", "team", "multiplayer", "collisions", "subagents", "orchestrate", "claims"]
+}

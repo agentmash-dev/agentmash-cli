@@ -91,7 +91,10 @@ admin runs `npx agentmash secure sign-in`.
 | `npx agentmash inbox accept <id>` | Say yes: prints the text for you to paste into your own agent, and marks it done |
 | `npx agentmash inbox deny <id> [reason]` | Say no |
 | `npx agentmash inbox show <id>` / `cancel <id>` | Read one whole; take back one you sent |
+| `npx agentmash context [share\|read\|take-back\|mute\|unmute]` | What teammates shared with you here and what you shared; `share <file> --to alim,dias` or `--to everyone` asks you once before it sends |
+| `npx agentmash meetings [connect\|review\|disconnect]` | Which note-taker is connected on this machine, when it was last read and what waits for your yes |
 | `npx agentmash scan [path]` | How often this repo's AI agents changed the same files, from its git history, on this machine; `--card` makes an image to share (agentmash-scan) |
+| `npx agentmash wrapped` | Your year with your coding agents, counted on this machine and played back as a story in your browser; `--sample` shows one with sample data |
 | `npx agentmash digest [--since 7d] [--to text\|json\|slack\|telegram]` | This repo's room over a period: who worked on what and where the agents collided, to your terminal, Slack or Telegram |
 | `npx agentmash uninstall` | Remove the hooks from this repo |
 | `npx agentmash crew add <name> --agents <a,b\|all>` | Put agents from the crew in this repo as a named team |
@@ -160,15 +163,18 @@ npx agentmash login --server https://agentmash.example.com
 ## What leaves your machine
 
 File paths, branch names, the shape of each change (its line counts and the names it touches)
-and the first 500 characters of each prompt, so teammates know what you are working on. Your
-code stays on your machine unless your room turns diffs on, and `AGENTMASH_DIFFS=0` keeps yours
-home whatever the room says; `AGENTMASH_HINTS=0` keeps your prompts home. In a committed install
-the room id in `.claude/agentmash/` is the credential, so repo access is the security boundary.
-`init`, `join` and `rotate` won't commit it to a repository GitHub says is public (`--allow-public-key`
-commits it all the same, for anyone who reads the repository): connect a public one on the
-website instead, and only people who can push get in. A key already in a public repository its
-room is connected to opens the room only beside a sign-in that can push there. More at
-<https://agentmash.dev/security>.
+and the task your agent states when it claims work, so teammates know what you are working on. Your
+prompts never reach our server. Your code stays on your machine unless your room turns diffs on, or
+you share a session live or a file. `AGENTMASH_DIFFS=0` keeps your diffs home whatever the room
+says, and `AGENTMASH_HINTS=0` keeps your commit subjects home. A file you share is kept on our
+server, readable by it, for the people you sent it to, until you take it back. With a note-taker
+connected, your machine gives your meeting notes to a model under your own Claude account, and only
+the decisions and next steps you say yes to reach our server. In a committed install the room id in
+`.claude/agentmash/` is the credential, so repo access is the security boundary. `init`, `join` and
+`rotate` won't commit it to a repository GitHub says is public (`--allow-public-key` commits it all
+the same, for anyone who reads the repository): connect a public one on the website instead, and
+only people who can push get in. A key already in a public repository its room is connected to opens
+the room only beside a sign-in that can push there. More at <https://agentmash.dev/security>.
 
 Full documentation, self-hosting instructions and limitations:
 <https://agentmash.dev/docs>

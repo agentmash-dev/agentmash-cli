@@ -24,7 +24,6 @@ import {
   httpJson,
   resolveConfig,
   parseJson,
-  readSessionCache,
   readStdin,
 } from './lib.mjs';
 // See the note in post_tool_use.mjs: guarded access for post-v0 helpers.
@@ -66,6 +65,9 @@ async function main() {
   if (lib.ranByDroid?.(input, CLIENT)) return;
   // and the Copilot CLI, when it loaded Claude Code's hooks beside its own: those report it (see ranByCopilotCli)
   if (lib.ranByCopilotCli?.(parsed, CLIENT)) return;
+  // the session's last token counts, into this machine's usage ledger, before its scratch files are cleared
+  // and whichever install reports it (usage_ledger.mjs); a hooks folder from before the ledger keeps none
+  if (input) await import('./usage_ledger.mjs').then((ledger) => ledger.recordUsage(input, { client: CLIENT }), () => null);
   const projectDir = process.env.CLAUDE_PROJECT_DIR || input?.cwd || process.cwd();
   // Beside a repository's own install, the files are that install's to clear
   // (see user_prompt_submit.mjs). Run first and clearing them, this hook would
@@ -73,10 +75,6 @@ async function main() {
   if (GLOBAL && !CLIENT && lib.hasRepoInstall?.(projectDir)) return;
   const config = await resolveConfig(projectDir, { global: GLOBAL, client: CLIENT });
   const sessionId = input?.session_id || 'unknown';
-  // The prompt the session was last on, read before its files go. A lib.mjs
-  // older than the prompt file keeps it in the session cache.
-  const taskHint = (lib.readPrompt?.(sessionId) ?? readSessionCache(sessionId)).task_hint || null;
-
   // Do this whether or not we can reach the server: the session is over either
   // way, and the temp files have nothing left to say.
   clearSessionCache(sessionId);
@@ -90,9 +88,9 @@ async function main() {
     tool: lib.clientTool?.(CLIENT, null) ?? null,
     file_path: null,
     git_branch: getGitBranch(input?.cwd || projectDir),
-    // AGENTMASH_HINTS=0 withholds the prompt here as on every other event: the
-    // session ending is reported, what it was about stays on this machine
-    task_hint: config.shareHints ? taskHint : null,
+    // the session ending is reported; what it was about stays on this machine,
+    // as a prompt's words do on every event (see user_prompt_submit.mjs)
+    task_hint: null,
     // Older servers ignore unknown fields, so this stays safe to send.
     end_reason: endReason(input),
     timestamp: new Date().toISOString(),

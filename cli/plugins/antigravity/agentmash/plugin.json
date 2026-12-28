@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agentmash",
+  "displayName": "agentmash",
+  "description": "Multiplayer for AI agents: every agent on your team knows who else is touching which files, so they stop overwriting each other.",
+  "version": "0.21.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Use /mash to show who on my team is working on what right now",
+    "Use /orchestrate to add rate limiting to the API without touching files a teammate holds",
+    "Use /who to show who last changed src/api/auth.ts"
+  ],
+  "author": { "name": "agentmash" },
+  "homepage": "https://agentmash.dev",
+  "repository": "https://github.com/agentmash-dev/agentmash-cli",
+  "license": "MIT",
+  "keywords": ["agentmash", "team", "multiplayer", "collisions", "subagents", "orchestrate", "claims"]
+}
